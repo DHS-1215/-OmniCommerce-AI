@@ -184,6 +184,9 @@ class Docker:
         if self.service == 'qdrant' and getattr(self, 'inputs', None) is not None:
             gate.require(getattr(self, 'qdrant_key_bound', False), 'QDRANT_BOOTSTRAP_UNBOUND')
             return
+        if self.service == 'opensearch':
+            gate.require(hasattr(self, 'opensearch_files'), 'OPENSEARCH_BOOTSTRAP_UNBOUND')
+            return
         required = {'postgres': (),
                     'qdrant': ('WS01_TEST_QDRANT_API_KEY',),
                     'minio': ('WS01_TEST_MINIO_ROOT_USER', 'WS01_TEST_MINIO_ROOT_PASSWORD'),
@@ -203,12 +206,18 @@ class Docker:
     def call(self, *args, pinned=True):
         return self.submit(self.command(*args, pinned=pinned), args[0], lambda: None)
 
+    def process_env(self):
+        # Docker Desktop's Windows CLI otherwise sizes its Go worker pool to the
+        # host CPU count. Keep the OpenSearch test subprocesses bounded too.
+        return dict(self.env, GOMAXPROCS='2') if self.service == 'opensearch' else self.env
+
     def submit(self, command, operation, mark):
         sensitive = gate.RUNTIME_FORMAT in command or gate.IMAGE_FORMAT in command
         decoding = {'encoding': 'utf-8'} if sensitive else {}
         try:
             mark()
-            result = subprocess.run(command, cwd=ROOT, env=self.env, capture_output=True, text=True, timeout=60, check=False, **decoding)
+            result = subprocess.run(command, cwd=ROOT, env=self.process_env(), capture_output=True,
+                                    text=True, timeout=60, check=False, **decoding)
         except (OSError, subprocess.SubprocessError) as exc:
             raise DockerFailure(operation, type(exc).__name__) from exc
         if result.returncode != 0:
@@ -255,8 +264,11 @@ class Docker:
 
     def secret_identities(self):
         names = {'postgres': ('bootstrap.password',), 'redis': ('users.acl', 'health.password'),
-                 'qdrant': (), 'minio': ()}[self.service]
+                 'qdrant': (), 'minio': (), 'opensearch': ()}[self.service]
         result = {}
+        if self.service == 'opensearch':
+            return {key: {'device': value[0], 'inode': value[1]}
+                    for key, value in self.opensearch_files.items()}
         for name in names:
             path = ROOT / '.ws01-secrets' / self.run / self.service / name
             gate.require(gate.same_path(str(path), path), 'SECRET_FILE_IDENTITY_UNKNOWN')
@@ -379,7 +391,7 @@ def validate_config(config, run, service, *, require_secret_files=True):
     item = services[service]
     image, logical, dest = gate.SERVICES[service]
     allowed_keys = {'image', 'environment', 'networks', 'volumes', 'healthcheck', 'entrypoint'}
-    if service in ('redis', 'minio', 'postgres', 'qdrant'):
+    if service in ('redis', 'minio', 'postgres', 'qdrant', 'opensearch'):
         allowed_keys.add('command')
     gate.require(isinstance(item, dict) and set(item).issubset(allowed_keys), 'SERVICE_CONFIG_INVALID')
     # Compose may normalize an unspecified entrypoint to null. No service has
@@ -411,6 +423,11 @@ def validate_config(config, run, service, *, require_secret_files=True):
         gate.require(item.get('command') is None and
                      item.get('environment', {}).get('QDRANT__SERVICE__JWT_RBAC') == 'true',
                      'QDRANT_CONFIG_INVALID')
+    if service == 'opensearch':
+        gate.require(item.get('command') is None and item.get('environment') == {
+            'DISABLE_SECURITY_PLUGIN': 'false', 'DISABLE_INSTALL_DEMO_CONFIG': 'true',
+            'OPENSEARCH_JAVA_OPTS': '-Xms256m -Xmx256m -XX:ActiveProcessorCount=2'}, 'OPENSEARCH_CONFIG_INVALID')
+        expected.update({dest: ('bind', str(path), True) for dest, path in gate.opensearch_mounts(run).items()})
     gate.require(len(mounts) == len(expected), 'MOUNT_CONFIG_INVALID')
     gate.require({m.get('target') for m in mounts if isinstance(m, dict)} == set(expected), 'MOUNT_CONFIG_INVALID')
     for mount in mounts:
@@ -461,7 +478,9 @@ def v2_contracts(config, raw_config, run, service, identity, image_id):
                              'MINIO_ROOT_PASSWORD': 'WS01_TEST_MINIO_ROOT_PASSWORD'}}.get(service, {})
     expected_env = {'postgres': {'POSTGRES_USER', 'POSTGRES_DB', 'POSTGRES_PASSWORD_FILE'}, 'redis': set(),
                     'qdrant': {'QDRANT__SERVICE__API_KEY', 'QDRANT__SERVICE__JWT_RBAC'},
-                    'minio': {'MINIO_ROOT_USER', 'MINIO_ROOT_PASSWORD'}}[service]
+                    'minio': {'MINIO_ROOT_USER', 'MINIO_ROOT_PASSWORD'},
+                    'opensearch': {'DISABLE_SECURITY_PLUGIN', 'DISABLE_INSTALL_DEMO_CONFIG',
+                                   'OPENSEARCH_JAVA_OPTS'}}[service]
     gate.require(set(env) == expected_env and all(isinstance(v, str) and v for v in env.values()), 'CONTRACT_ENV_INVALID')
     if secret_refs:
         gate.require(isinstance(raw_config, dict), 'CONTRACT_SECRET_REFERENCE_UNKNOWN')
@@ -658,6 +677,9 @@ def bind_inputs(stack, store, manifest, backend):
         inputs = run_inputs.Inputs(store, ROOT, manifest['run'], manifest['service'])
         _, backend.env = stack.enter_context(inputs.pinned())
         qdrant_key = None
+        if manifest['service'] == 'opensearch' and 'opensearch_bootstrap' in manifest:
+            from opensearch_v3 import bind_bootstrap
+            bind_bootstrap(stack, backend, manifest['opensearch_bootstrap'])
         if manifest['service'] == 'qdrant' and 'qdrant_bootstrap' in manifest:
             path = store.root / (manifest['run'] + '.qdrant.key')
             run_inputs.state_acl(store.root, path)
@@ -709,6 +731,9 @@ def _prepare(service, context, backend_factory, store, run):
             run_inputs.state_acl(store.root, path)
             with run_inputs.guard(path) as found:
                 manifest['qdrant_bootstrap'] = list(found)
+        if service == 'opensearch':
+            from opensearch_v3 import prepare_bootstrap
+            manifest['opensearch_bootstrap'] = prepare_bootstrap(run)
         store.write(manifest, new=True)
     return manifest
 
@@ -1051,6 +1076,9 @@ def _start_run(run, context, backend_factory, store):
         if manifest['version'] in (2, 3):
             check_config_contract(manifest, backend)
             gate.require(backend.secret_identities() == manifest['secret_identities'], 'SECRET_FILE_IDENTITY_CHANGED')
+        if manifest['service'] == 'opensearch':
+            from opensearch_v3 import initialize_security
+            manifest['opensearch_cluster'] = initialize_security(backend, after['container_id'])
         finishing = True
         manifest['state'] = 'RUN_READY'
         manifest['resources'] = after

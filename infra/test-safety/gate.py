@@ -21,9 +21,19 @@ SERVICES = {
     "postgres": ("postgres:16-alpine", "test_postgres_data", "/var/lib/postgresql/data"),
     "redis": ("redis:7-alpine", "test_redis_data", "/data"),
     "qdrant": ("qdrant/qdrant:v1.12.6", "test_qdrant_data", "/qdrant/storage"),
+    "opensearch": ("opensearchproject/opensearch:2.11.1", "test_opensearch_data", "/usr/share/opensearch/data"),
     "minio": ("minio/minio:RELEASE.2025-01-20T14-49-07Z", "test_minio_data", "/data"),
 }
 RUN = re.compile(r"ws01st[0-9a-f]{24}\Z")
+
+
+def opensearch_mounts(run):
+    config = '/usr/share/opensearch/config/'
+    source = ROOT / '.ws01-secrets' / run
+    return {config + 'opensearch.yml': ROOT / 'infra/opensearch-test/opensearch.yml',
+            config + 'ws01/node/node.pem': source / 'node/node.pem',
+            config + 'ws01/node/node-key.pem': source / 'node/node-key.pem',
+            config + 'ws01/public/ca.pem': source / 'public/ca.pem'}
 
 
 class Refused(Exception):
@@ -167,15 +177,19 @@ def validate(run, service, container, image_id, network, volume):
         expected.add("/run/ws01/postgres/bootstrap.password")
     if service == "redis":
         expected |= {"/run/ws01/redis/users.acl", "/run/ws01/redis/health.password"}
+    if service == 'opensearch':
+        expected |= set(opensearch_mounts(run))
     require(len(mounts) == len(expected) and {m.get("Destination") for m in mounts} == expected, "MOUNT_SET_MISMATCH")
     for m in mounts:
         dest = m.get("Destination")
         if dest == destination:
             require(m.get("Type") == "volume" and m.get("Name") == volname and m.get("RW") is True, "DATA_VOLUME_MISMATCH")
         else:
-            path = ROOT / ".ws01-secrets" / run / service / Path(dest).name
+            path = (opensearch_mounts(run)[dest] if service == 'opensearch' else
+                    ROOT / ".ws01-secrets" / run / service / Path(dest).name)
             require(m.get("Type") == "bind" and m.get("RW") is False and
-                    same_path(m.get("Source"), path, engine_source=True), "SECRET_MOUNT_MISMATCH")
+                    same_path(m.get("Source"), path, engine_source=service != 'opensearch'),
+                    "SECRET_MOUNT_MISMATCH")
     return network_phase
 
 
@@ -282,7 +296,10 @@ HEALTH_KEYS = {'interval': 'Interval', 'timeout': 'Timeout', 'start_period': 'St
 
 
 def projection(fields):
-    return '{' + ','.join(json.dumps(k) + ':{{json .' + v + '}}' for k, v in fields.items()) + '}'
+    def expression(field):
+        return '(index .Config "Healthcheck")' if field == 'Config.Healthcheck' else '.' + field
+    return '{' + ','.join(json.dumps(k) + ':{{json ' + expression(v) + '}}'
+                          for k, v in fields.items()) + '}'
 
 
 IMAGE_FORMAT = projection({'Image': 'Id', 'Defaults': 'Config'})
@@ -442,7 +459,8 @@ def observed_config(raw, cid, ref, expected, volume_path, registered_mounts):
             if m['Mode'] == '':
                 m['Mode'] = 'rw'
         else:
-            require(same_path(m['Source'], Path(wanted['Source']), engine_source=True),
+            require(same_path(m['Source'], Path(wanted['Source']),
+                              engine_source=ref != SERVICES['opensearch'][0]),
                     'RUNTIME_BIND_SOURCE_MISMATCH')
             m['Source'] = wanted['Source']
         result['Mounts'].append(m)

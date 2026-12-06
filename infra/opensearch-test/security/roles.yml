@@ -1,0 +1,6 @@
+_meta:
+  type: roles
+  config_version: 2
+ws01_health:
+  cluster_permissions:
+    - 'cluster:monitor/health'

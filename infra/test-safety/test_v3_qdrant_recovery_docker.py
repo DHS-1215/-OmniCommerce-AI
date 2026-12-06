@@ -1,6 +1,7 @@
-"""Opt-in V3 Qdrant integration: kill a host process on both sides of every effect.
+"""Opt-in V3 host process termination on both sides of provider effects.
 
-Run with a disposable RUN_READY Qdrant Run and an unused Case-name prefix.
+Run with a disposable RUN_READY Run and an unused Case-name prefix.
+The optional third argument selects the provider (qdrant by default).
 """
 import json
 from pathlib import Path
@@ -15,10 +16,15 @@ ROOT = Path(__file__).resolve().parent
 CHILD = """
 import sys, time
 import lifecycle
-from qdrant_case_lifecycle import QdrantLifecycle
-target, side = sys.argv[1:3]
-sys.argv = ['lifecycle.py', *sys.argv[3:]]
-original = QdrantLifecycle.boundary
+target, side, provider = sys.argv[1:4]
+if provider == 'opensearch':
+    from opensearch_case_lifecycle import OpenSearchCases as Cases
+elif provider == 'qdrant':
+    from qdrant_case_lifecycle import QdrantLifecycle as Cases
+else:
+    raise ValueError('Unknown provider')
+sys.argv = ['lifecycle.py', *sys.argv[4:]]
+original = Cases.boundary
 
 def pause():
     print('FAULT_READY', flush=True)
@@ -31,7 +37,7 @@ def boundary(self, name, effect):
     if name == target and side == 'after':
         pause()
 
-QdrantLifecycle.boundary = boundary
+Cases.boundary = boundary
 raise SystemExit(lifecycle.main())
 """
 
@@ -47,8 +53,8 @@ def invoke(run, case, operation):
     return json.loads(result.stdout)
 
 
-def terminate(run, case, operation, stage, side, concurrent):
-    command = [sys.executable, '-c', CHILD, stage, side, *arguments(run, case, operation)]
+def terminate(run, case, operation, stage, side, concurrent, provider):
+    command = [sys.executable, '-c', CHILD, stage, side, provider, *arguments(run, case, operation)]
     with subprocess.Popen(command, cwd=ROOT, stdout=subprocess.PIPE, text=True) as child:
         observed = []
         event = Event()
@@ -75,20 +81,22 @@ def terminate(run, case, operation, stage, side, concurrent):
                               exit_code=child.returncode, concurrent_refused=concurrent)), flush=True)
 
 
-def run_checks(run, prefix):
+def run_checks(run, prefix, provider='qdrant'):
+    gate.require(provider in ('qdrant', 'opensearch'), 'CASE_PROVIDER_UNKNOWN')
     for stage in ('create', 'bind', 'issue', 'activate', 'revoke', 'cleanup'):
         case = prefix + '-' + stage
         operation, expected = {'revoke': ('revoke', 'REVOKED'),
                                'cleanup': ('cleanup', 'CLEANED')}.get(stage, ('provision', 'READY'))
         if operation != 'provision':
             invoke(run, case, 'provision')
-        terminate(run, case, operation, stage, 'before', concurrent=stage == 'activate')
-        terminate(run, case, 'recover', stage, 'after', concurrent=stage == 'cleanup')
+        terminate(run, case, operation, stage, 'before', concurrent=stage == 'activate', provider=provider)
+        terminate(run, case, 'recover', stage, 'after', concurrent=stage == 'cleanup', provider=provider)
         receipt = invoke(run, case, 'recover')
-        gate.require(receipt['state'] == expected, 'QDRANT_RECOVERY_STATE_MISMATCH')
-        gate.require(invoke(run, case, 'recover') == receipt, 'QDRANT_RECOVERY_NOT_IDEMPOTENT')
+        gate.require(receipt['service'] == provider and receipt['state'] == expected,
+                     'CASE_RECOVERY_STATE_MISMATCH')
+        gate.require(invoke(run, case, 'recover') == receipt, 'CASE_RECOVERY_NOT_IDEMPOTENT')
         clean = receipt if expected == 'CLEANED' else invoke(run, case, 'cleanup')
-        gate.require(clean['state'] == 'CLEANED', 'QDRANT_RECOVERY_CLEANUP_FAILED')
+        gate.require(clean['state'] == 'CLEANED', 'CASE_RECOVERY_CLEANUP_FAILED')
         print(json.dumps(dict(stage=stage, recovered=receipt, cleanup=clean)), flush=True)
 
 

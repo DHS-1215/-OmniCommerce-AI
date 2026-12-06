@@ -130,6 +130,10 @@ def windows_environment():
 
 def acl(path, *, install=False, building=False):
     check_path(path)
+    if not install:
+        verify_dacl(path, 0x1F01FF if building else 0x1200A9,
+                    flags=3 if building else 0, protected=True, error='SNAPSHOT_ACL_INVALID')
+        return
     root = Path(windows_environment()['SYSTEMROOT'])
     exe = root / 'System32/WindowsPowerShell/v1.0/powershell.exe'
     env = {'SystemRoot': str(root), 'WINDIR': str(root), 'WS_SNAPSHOT_PATH': str(path),
@@ -137,6 +141,31 @@ def acl(path, *, install=False, building=False):
     result = subprocess.run([str(exe), '-NoProfile', '-NonInteractive', '-Command', _ACL],
                             env=env, capture_output=True, timeout=30)
     gate.require(result.returncode == 0 and result.stdout.strip() == b'OK', 'SNAPSHOT_ACL_INVALID')
+
+
+def verify_dacl(path, mask, *, flags, protected, error):
+    """Read the same single-ACE contract through Win32 without spawning PowerShell."""
+    import pywintypes
+    import win32api
+    import win32con
+    import win32security
+
+    try:
+        token = win32security.OpenProcessToken(win32api.GetCurrentProcess(), win32con.TOKEN_QUERY)
+        try:
+            owner = win32security.GetTokenInformation(token, win32security.TokenUser)[0]
+        finally:
+            token.Close()
+        descriptor = win32security.GetFileSecurity(str(path), 5)
+        dacl = descriptor.GetSecurityDescriptorDacl()
+        gate.require(descriptor.GetSecurityDescriptorOwner() == owner and
+                     dacl is not None and dacl.GetAceCount() == 1, error)
+        (kind, attributes), rights, sid = dacl.GetAce(0)
+        gate.require(kind == 0 and rights == mask and sid == owner and
+                     ((attributes == flags and descriptor.GetSecurityDescriptorControl()[0] & 0x1000)
+                      if protected else attributes & 0x0C == 0), error)
+    except pywintypes.error:
+        raise gate.Refused(error) from None
 
 
 # A new root receives a protected DACL at creation. Never repair an existing
@@ -178,6 +207,11 @@ def state_acl(root, file=None, *, create=False):
         info = check_path(file.absolute())
         gate.require(file.absolute().parent == root and stat.S_ISREG(info.st_mode)
                      and info.st_nlink == 1, 'STATE_FILE_INVALID')
+    if os.path.lexists(root):
+        verify_dacl(root, 0x1F01FF, flags=3, protected=True, error='STATE_ACL_INVALID')
+        if file is not None:
+            verify_dacl(file, 0x1F01FF, flags=0, protected=False, error='STATE_ACL_INVALID')
+        return
     system = windows_environment()['SYSTEMROOT']
     exe = Path(system) / 'System32/WindowsPowerShell/v1.0/powershell.exe'
     env = dict(SystemRoot=system, WINDIR=system, WS_STATE_ROOT=str(root),
@@ -261,7 +295,7 @@ def fingerprint(path, data):
 
 class Inputs:
     def __init__(self, store, project, run, service):
-        gate.require(gate.RUN.fullmatch(run) and service in ('postgres', 'redis', 'qdrant'),
+        gate.require(gate.RUN.fullmatch(run) and service in ('postgres', 'redis', 'qdrant', 'opensearch'),
                      'V3_SECRET_INJECTION_UNAVAILABLE')
         self.project = project.absolute()
         self.run = run

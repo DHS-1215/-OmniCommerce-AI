@@ -117,3 +117,17 @@ Redis 遗留项保持登记。历史真实专项证据覆盖旧连接断开，�
 通过 `test_v3_qdrant_recovery_docker.py <RUN> <CASE-PREFIX>` 从正式入口启动独立宿主进程。Collection 创建、绑定、签发、激活、撤销和清理前后合计 12 次进程终止均完成恢复，六组重复恢复返回一致状态。激活前与清理副作用后，持锁进程尚存时发起的两次并发恢复均被拒绝。主日志为 `ws01-final-03-recovery.log`。
 
 独立管理请求返回空 Collection 列表，8 组已经清理的 Case 留有非秘密回执，旧 JWT 均被拒绝。测试容器、内部网络、卷及引导密钥按身份回收，并独立确认不存在。日志为 `ws01-final-03-cleanup.log`。首个已生成引导密钥但未通过镜像配置校验的预备 Run 也确认没有创建 Docker 资源，其密钥已回收。
+
+## WS01-FINAL-04 执行记录
+
+WS-01 保持 `IN_PROGRESS`。基线为 `381e445`。OpenSearch 通过 `lifecycle.py prepare --service opensearch`、`create-only` 和获准的 `start` 初始化专用 TLS 节点与 Security Plugin，再通过同一入口的 `case provision/verify/revoke/rotate/cleanup/recover` 执行 Case 操作。统一入口持有 V3 Run 锁并复核 Docker、Cluster UUID 和文件身份。适配器绑定 Index UUID 与独立 Role，Runtime 使用 Security Plugin 客户端证书身份映射，不创建内部密码用户。
+
+管理员签发材料和 Runtime 证书私钥使用当前 Windows 用户的 DPAPI 加密持久化。容器客户端在 tmpfs 短暂使用解密材料。节点 TLS 私钥沿用服务所需的专用只读 PEM 挂载，宿主文件受 NTFS ACL 保护。证书撤销通过删除对应 Role Mapping 并验证数据访问被拒绝完成，TLS 客户端证书自身不依赖 CA 撤销列表。
+
+恢复环境后，真实 Docker Run `ws01st1101a1ee713dc51b179818ce` 达到 `RUN_READY`。A/B 分别通过 Index UUID、证书身份和 Role 校验，各自读写、双向跨 Index 读写拒绝、无凭据访问拒绝和 Runtime 管理接口拒绝通过。A 撤销后旧证书访问被拒绝，B 保持可用。A 换代保留原 Index UUID，新证书可用且旧证书仍被拒绝。入口证据为 `ws01-final-04-retry.log` 和 `ws01-final-04-retry-cases.log`。
+
+先前受 Windows 提交内存不足影响的 127 项定向回归在重试中全部通过。新增激活校验失败撤销映射的定向测试也通过。日志为 `ws01-final-04-retry-tests.log` 和 `ws01-final-04-provider-tests.log`。失败测试 Run 的已知容器、网络、卷和密钥，经身份核验后回收，保留非秘密回执与 `ws01-final-04-negative-cleanup.log`。
+
+同一 Run 上，通过正式入口对 Index 创建、身份绑定、凭据签发、激活、撤销、清理分别作前后进程终止，共 12 个终止点。六组均经新进程恢复并验证重复执行一致，激活和清理阶段的两次并发恢复均被拒绝。独立查询确认 A/B 和六个故障 Case 的 Index、Role、Role Mapping 及密文凭据均不存在。Docker 容器、内部网络、专用卷和引导凭据文件按身份回收并确认无残留。[记录文件名] `ws01-final-04-recovery.log` 与 `ws01-final-04-cleanup.log`。
+
+本轮恢复范围为 Case 阶段宿主进程终止。OpenSearch 服务重启和 Run 引导进程终止未纳入矩阵。PostgreSQL 与 MinIO 的统一入口接入，以及此前 Redis、Qdrant 的遗留验证仍未完成。

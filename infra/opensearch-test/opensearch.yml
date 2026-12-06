@@ -1,0 +1,21 @@
+# Candidate configuration only: NOT wired to Compose until secure bootstrap,
+# secret isolation, and the target-identity guard have passed review.
+cluster.name: ws01-opensearch-test
+node.name: opensearch
+network.host: 0.0.0.0
+discovery.type: single-node
+plugins.security.disabled: false
+plugins.security.allow_default_init_securityindex: false
+plugins.security.ssl.transport.pemcert_filepath: ws01/node/node.pem
+plugins.security.ssl.transport.pemkey_filepath: ws01/node/node-key.pem
+plugins.security.ssl.transport.pemtrustedcas_filepath: ws01/public/ca.pem
+plugins.security.ssl.transport.enforce_hostname_verification: true
+plugins.security.ssl.http.enabled: true
+plugins.security.ssl.http.pemcert_filepath: ws01/node/node.pem
+plugins.security.ssl.http.pemkey_filepath: ws01/node/node-key.pem
+plugins.security.ssl.http.pemtrustedcas_filepath: ws01/public/ca.pem
+plugins.security.ssl.http.clientauth_mode: OPTIONAL
+plugins.security.authcz.admin_dn:
+  - 'CN=ws01-admin,O=OmniCommerce-Test'
+plugins.security.nodes_dn:
+  - 'CN=opensearch,O=OmniCommerce-Test'

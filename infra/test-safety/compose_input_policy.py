@@ -87,7 +87,7 @@ def controlled_environment(host, run, service, names):
     """Build an environment in memory; never copy host WS01 or Docker values."""
     if not isinstance(host, dict) or not isinstance(run, str) or not _RUN.fullmatch(run):
         raise PolicyRefused('ENVIRONMENT_IDENTITY_INVALID')
-    if service not in ('postgres', 'redis', 'qdrant'):
+    if service not in ('postgres', 'redis', 'qdrant', 'opensearch'):
         raise PolicyRefused('V3_SECRET_INJECTION_UNAVAILABLE')
     if not isinstance(names, (set, frozenset)) or not names <= INTERPOLATION_NAMES:
         raise PolicyRefused('INTERPOLATION_NAME_NOT_APPROVED')
@@ -108,4 +108,6 @@ def controlled_environment(host, run, service, names):
                    'WS01_OPENSEARCH_RUN_ID': 'ws01os000000000000',
                    'WS01_TEST_QDRANT_API_KEY': _INERT, 'WS01_TEST_MINIO_ROOT_USER': _INERT,
                    'WS01_TEST_MINIO_ROOT_PASSWORD': _INERT})
+    if service == 'opensearch':
+        result['WS01_OPENSEARCH_RUN_ID'] = run
     return result

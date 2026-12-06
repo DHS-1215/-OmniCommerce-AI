@@ -76,16 +76,16 @@ services:
 
   opensearch:
     image: opensearchproject/opensearch:2.11.1
-    hostname: opensearch
     environment:
       DISABLE_SECURITY_PLUGIN: "false"
       DISABLE_INSTALL_DEMO_CONFIG: "true"
-      OPENSEARCH_JAVA_OPTS: "-Xms512m -Xmx512m"
+      OPENSEARCH_JAVA_OPTS: "-Xms256m -Xmx256m -XX:ActiveProcessorCount=2"
     volumes:
       - test_opensearch_data:/usr/share/opensearch/data
       - ./infra/opensearch-test/opensearch.yml:/usr/share/opensearch/config/opensearch.yml:ro
-      - ./.ws01-secrets/${WS01_OPENSEARCH_RUN_ID:?Provide the unique run ID}/node:/usr/share/opensearch/config/ws01/node:ro
-      - ./.ws01-secrets/${WS01_OPENSEARCH_RUN_ID:?Provide the unique run ID}/public:/usr/share/opensearch/config/ws01/public:ro
+      - ./.ws01-secrets/${WS01_OPENSEARCH_RUN_ID:?Provide the unique run ID}/node/node.pem:/usr/share/opensearch/config/ws01/node/node.pem:ro
+      - ./.ws01-secrets/${WS01_OPENSEARCH_RUN_ID:?Provide the unique run ID}/node/node-key.pem:/usr/share/opensearch/config/ws01/node/node-key.pem:ro
+      - ./.ws01-secrets/${WS01_OPENSEARCH_RUN_ID:?Provide the unique run ID}/public/ca.pem:/usr/share/opensearch/config/ws01/public/ca.pem:ro
     networks:
       - test_data
 

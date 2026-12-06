@@ -126,7 +126,7 @@ def execute(run, case_id, action, context, *, peer=None):
         lifecycle.require_reliable_locked_manifest(manifest, run, context)
         lifecycle.require_manifest(manifest, run, context, 'RUN_READY')
         service = manifest['service']
-        gate.require(manifest['version'] == 3 and service in ('redis', 'qdrant'),
+        gate.require(manifest['version'] == 3 and service in ('redis', 'qdrant', 'opensearch'),
                      'CASE_PROVIDER_UNAVAILABLE')
         backend = lifecycle.Docker(context, service, run)
         lifecycle.bind_inputs(stack, store, manifest, backend)
@@ -145,6 +145,12 @@ def execute(run, case_id, action, context, *, peer=None):
             from qdrant_case_lifecycle import execute_qdrant
             verify()
             result = execute_qdrant(store, backend, resources, case_id, action, peer)
+            verify()
+            return result
+        if service == 'opensearch':
+            from opensearch_case_lifecycle import execute_opensearch
+            verify()
+            result = execute_opensearch(store, backend, manifest, case_id, action, peer)
             verify()
             return result
 
