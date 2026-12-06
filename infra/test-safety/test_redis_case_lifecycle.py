@@ -20,6 +20,35 @@ class FakeRedis:
 
 
 class RedisCaseLifecycleTests(unittest.TestCase):
+    def test_runtime_verifies_identity_before_writing(self):
+        run = 'ws01st' + '1' * 24
+        redis = FakeRedis()
+        cases = RedisCases(run, redis, lambda *_: None)
+        identity = cases.configure('a', 'A' * 43)
+
+        class Runtime:
+            def __init__(self, user):
+                self.user, self.values = user, {}
+
+            def execute_command(self, *args):
+                return self.user
+
+            def set(self, key, value):
+                self.values[key] = value
+                return True
+
+            def get(self, key):
+                return self.values.get(key)
+
+        wrong = Runtime('wrong')
+        with self.assertRaises(gate.Refused):
+            cases.verify_runtime('a', wrong)
+        self.assertFalse(wrong.values)
+        right = Runtime(identity.username.encode('ascii'))
+        cases.verify_runtime('a', right)
+        self.assertEqual(len(right.values), 1)
+        self.assertTrue(next(iter(right.values)).startswith(identity.prefix))
+
     def test_rotation_and_scoped_cleanup_are_repeatable(self):
         run = 'ws01st' + '1' * 24
         redis = FakeRedis()
