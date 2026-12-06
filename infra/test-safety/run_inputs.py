@@ -261,7 +261,7 @@ def fingerprint(path, data):
 
 class Inputs:
     def __init__(self, store, project, run, service):
-        gate.require(gate.RUN.fullmatch(run) and service in ('postgres', 'redis'),
+        gate.require(gate.RUN.fullmatch(run) and service in ('postgres', 'redis', 'qdrant'),
                      'V3_SECRET_INJECTION_UNAVAILABLE')
         self.project = project.absolute()
         self.run = run

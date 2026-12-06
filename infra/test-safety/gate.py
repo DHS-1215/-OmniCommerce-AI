@@ -296,7 +296,7 @@ def image_defaults(raw):
     metadata = {'Hostname', 'Domainname', 'AttachStdin', 'AttachStdout', 'AttachStderr', 'ExposedPorts',
                 'Tty', 'OpenStdin', 'StdinOnce', 'ArgsEscaped', 'Image', 'Volumes', 'Labels', 'OnBuild',
                 'StopSignal', 'StopTimeout', 'Shell', 'NetworkDisabled', 'MacAddress'}
-    require(isinstance(cfg, dict) and {'Cmd', 'Entrypoint', 'Env'} <= set(cfg)
+    require(isinstance(cfg, dict) and {'Cmd', 'Env'} <= set(cfg)
             and set(cfg) <= set(IMAGE_DEFAULTS) | metadata, 'RUNTIME_IMAGE_UNKNOWN')
     return dict(Image=raw['Image'], **{k: cfg.get(k, '' if k in ('User', 'WorkingDir') else None)
                                       for k in IMAGE_DEFAULTS})

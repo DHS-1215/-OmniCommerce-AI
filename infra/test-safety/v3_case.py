@@ -113,9 +113,10 @@ def read(root, path):
 def execute(run, case_id, action, context, *, peer=None):
     import lifecycle
 
-    case = RedisCase(run, case_id)
-    other = RedisCase(run, peer) if peer is not None else None
-    gate.require(other is None or (action == 'verify' and other != case), 'CASE_PEER_INVALID')
+    gate.require(gate.RUN.fullmatch(run) and re.fullmatch(r'[a-z0-9][a-z0-9_-]{0,63}', case_id),
+                 'CASE_ID_INVALID')
+    gate.require(peer is None or (action == 'verify' and peer != case_id and
+                 re.fullmatch(r'[a-z0-9][a-z0-9_-]{0,63}', peer)), 'CASE_PEER_INVALID')
     store = lifecycle.ManifestStore()
     with ExitStack() as stack:
         lifecycle.pin_state_root(stack, store)
@@ -124,9 +125,10 @@ def execute(run, case_id, action, context, *, peer=None):
         manifest = store.read(run)
         lifecycle.require_reliable_locked_manifest(manifest, run, context)
         lifecycle.require_manifest(manifest, run, context, 'RUN_READY')
-        gate.require(manifest['version'] == 3 and manifest['service'] == 'redis',
+        service = manifest['service']
+        gate.require(manifest['version'] == 3 and service in ('redis', 'qdrant'),
                      'CASE_PROVIDER_UNAVAILABLE')
-        backend = lifecycle.Docker(context, 'redis', run)
+        backend = lifecycle.Docker(context, service, run)
         lifecycle.bind_inputs(stack, store, manifest, backend)
         resources = manifest['resources']
         def verify():
@@ -139,6 +141,15 @@ def execute(run, case_id, action, context, *, peer=None):
             gate.require(backend.secret_identities() == manifest['secret_identities'],
                          'BOOTSTRAP_IDENTITY_CHANGED')
 
+        if service == 'qdrant':
+            from qdrant_case_lifecycle import execute_qdrant
+            verify()
+            result = execute_qdrant(store, backend, resources, case_id, action, peer)
+            verify()
+            return result
+
+        case = RedisCase(run, case_id)
+        other = RedisCase(run, peer) if peer is not None else None
         secret_dir = lifecycle.ROOT / '.ws01-secrets' / run / 'redis'
         admin_file = secret_dir / 'case-admin.password'
         acl_file = secret_dir / 'users.acl'

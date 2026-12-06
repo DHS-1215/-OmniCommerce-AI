@@ -87,7 +87,7 @@ def controlled_environment(host, run, service, names):
     """Build an environment in memory; never copy host WS01 or Docker values."""
     if not isinstance(host, dict) or not isinstance(run, str) or not _RUN.fullmatch(run):
         raise PolicyRefused('ENVIRONMENT_IDENTITY_INVALID')
-    if service not in ('postgres', 'redis'):
+    if service not in ('postgres', 'redis', 'qdrant'):
         raise PolicyRefused('V3_SECRET_INJECTION_UNAVAILABLE')
     if not isinstance(names, (set, frozenset)) or not names <= INTERPOLATION_NAMES:
         raise PolicyRefused('INTERPOLATION_NAME_NOT_APPROVED')

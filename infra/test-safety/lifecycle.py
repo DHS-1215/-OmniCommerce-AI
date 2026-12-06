@@ -181,6 +181,9 @@ class Docker:
         self.env.update({k: 'not-used-for-selected-service' for k in defaults})
 
     def credentials(self):
+        if self.service == 'qdrant' and getattr(self, 'inputs', None) is not None:
+            gate.require(getattr(self, 'qdrant_key_bound', False), 'QDRANT_BOOTSTRAP_UNBOUND')
+            return
         required = {'postgres': (),
                     'qdrant': ('WS01_TEST_QDRANT_API_KEY',),
                     'minio': ('WS01_TEST_MINIO_ROOT_USER', 'WS01_TEST_MINIO_ROOT_PASSWORD'),
@@ -376,7 +379,7 @@ def validate_config(config, run, service, *, require_secret_files=True):
     item = services[service]
     image, logical, dest = gate.SERVICES[service]
     allowed_keys = {'image', 'environment', 'networks', 'volumes', 'healthcheck', 'entrypoint'}
-    if service in ('redis', 'minio', 'postgres'):
+    if service in ('redis', 'minio', 'postgres', 'qdrant'):
         allowed_keys.add('command')
     gate.require(isinstance(item, dict) and set(item).issubset(allowed_keys), 'SERVICE_CONFIG_INVALID')
     # Compose may normalize an unspecified entrypoint to null. No service has
@@ -404,6 +407,10 @@ def validate_config(config, run, service, *, require_secret_files=True):
         gate.require(item.get('command') == ['redis-server', '--aclfile', '/run/ws01/redis/users.acl'], 'REDIS_COMMAND_INVALID')
     if service == 'minio':
         gate.require(item.get('command') in ('server /data', ['server', '/data']), 'MINIO_COMMAND_INVALID')
+    if service == 'qdrant':
+        gate.require(item.get('command') is None and
+                     item.get('environment', {}).get('QDRANT__SERVICE__JWT_RBAC') == 'true',
+                     'QDRANT_CONFIG_INVALID')
     gate.require(len(mounts) == len(expected), 'MOUNT_CONFIG_INVALID')
     gate.require({m.get('target') for m in mounts if isinstance(m, dict)} == set(expected), 'MOUNT_CONFIG_INVALID')
     for mount in mounts:
@@ -585,7 +592,8 @@ def runtime_plan(manifest, backend):
     config = backend.config()
     image_id = backend.image_id()
     gate.require(image_id == manifest['contracts']['image_id'], 'RUNTIME_IMAGE_CHANGED')
-    gate.require(v2_contracts(config, None, run, service, manifest['identity'], image_id)
+    raw = backend.config(raw=True) if service in ('qdrant', 'minio') else None
+    gate.require(v2_contracts(config, raw, run, service, manifest['identity'], image_id)
                  == manifest['contracts'], 'CONFIG_CONTRACT_CHANGED')
     defaults = backend.image_defaults(image_id)
     expected = gate.effective_config(config['services'][service], defaults, image_id, run, service)
@@ -635,7 +643,10 @@ def bind_inputs(stack, store, manifest, backend):
         return
     def verify():
         try:
-            gate.require(inputs.verify(manifest) == backend.env and backend.inputs is inputs and
+            expected = inputs.verify(manifest)
+            if qdrant_key is not None:
+                expected['WS01_TEST_QDRANT_API_KEY'] = qdrant_key
+            gate.require(expected == backend.env and backend.inputs is inputs and
                          backend.run == inputs.run and backend.service == inputs.service,
                          'SNAPSHOT_BINDING_CHANGED')
         except ConfigDrift:
@@ -646,6 +657,16 @@ def bind_inputs(stack, store, manifest, backend):
     try:
         inputs = run_inputs.Inputs(store, ROOT, manifest['run'], manifest['service'])
         _, backend.env = stack.enter_context(inputs.pinned())
+        qdrant_key = None
+        if manifest['service'] == 'qdrant' and 'qdrant_bootstrap' in manifest:
+            path = store.root / (manifest['run'] + '.qdrant.key')
+            run_inputs.state_acl(store.root, path)
+            found = stack.enter_context(run_inputs.guard(path))
+            gate.require(list(found) == manifest['qdrant_bootstrap'], 'QDRANT_BOOTSTRAP_CHANGED')
+            qdrant_key = path.read_text(encoding='ascii')
+            gate.require(re.fullmatch(r'[0-9a-f]{64}', qdrant_key), 'QDRANT_BOOTSTRAP_INVALID')
+            backend.env['WS01_TEST_QDRANT_API_KEY'] = qdrant_key
+            backend.qdrant_key_bound = True
         backend.inputs = inputs
         backend.verify_inputs = verify
         verify()
@@ -679,6 +700,15 @@ def _prepare(service, context, backend_factory, store, run):
         backend.fresh()
         manifest['identity'] = identity
         manifest['contracts'] = current_contracts(backend, run, service, identity)
+        if service == 'qdrant':
+            path = store.root / (run + '.qdrant.key')
+            with path.open('x', encoding='ascii') as stream:
+                stream.write(secrets.token_hex(32))
+                stream.flush()
+                os.fsync(stream.fileno())
+            run_inputs.state_acl(store.root, path)
+            with run_inputs.guard(path) as found:
+                manifest['qdrant_bootstrap'] = list(found)
         store.write(manifest, new=True)
     return manifest
 

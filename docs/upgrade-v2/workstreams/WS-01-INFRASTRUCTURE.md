@@ -91,3 +91,29 @@ Runtime 凭据文件在 ACL 受保护的 V3 状态根中，与 Case JSON 同名�
 真实 Docker Run `ws01stf427b755e53c273b486102e6` 验证 A/B 本范围读写及双向跨 Case key 读写与频道发布拒绝，撤销 A 后原凭据认证失败而 B 保持可访问，A 重新授权获得新代次。宿主进程在写入 `READY`、`REVOKED`、`CLEANED` 前被分别强制终止。三个窗口均在锁持有时拒绝并发恢复，随后由新进程恢复并重复确认。独立查询确认三组 Case ACL 用户和键不存在，Docker 容器、网络、卷及测试凭据均已回收。工作区保留 `ws01-final-02-redis.log`、`ws01-final-02-recovery.log` 和 `ws01-final-02-cleanup.log`。
 
 已建立连接的断开和轮换后旧凭据的再次尝试未在本轮正式验收单独取证，完整中断矩阵仍待补齐。PostgreSQL、Qdrant、OpenSearch 和 MinIO 尚未接入该入口。
+
+## WS01-FINAL-03 执行记录
+
+WS-01 保持 `IN_PROGRESS`。基线为 `54e48f8`，范围为 Qdrant V3 Run 与 Case，复用现有锁、受保护的状态根、原子 Case 记录和 Qdrant JWT 签发合同。使用 `.venv-ws01` 运行。
+
+```powershell
+python infra/test-safety/lifecycle.py prepare --service qdrant --context desktop-linux
+python infra/test-safety/lifecycle.py create-only --run <RUN> --context desktop-linux
+python infra/test-safety/lifecycle.py start --run <RUN> --context desktop-linux --authorize-start
+python infra/test-safety/lifecycle.py case --run <RUN> --context desktop-linux --case a provision
+python infra/test-safety/lifecycle.py case --run <RUN> --context desktop-linux --case b provision
+python infra/test-safety/lifecycle.py case --run <RUN> --context desktop-linux --case a verify --peer b
+python infra/test-safety/lifecycle.py case --run <RUN> --context desktop-linux --case a revoke
+python infra/test-safety/lifecycle.py case --run <RUN> --context desktop-linux --case a rotate
+python infra/test-safety/lifecycle.py case --run <RUN> --context desktop-linux --case a cleanup
+```
+
+`prepare` 为本 Run 生成引导密钥，文件留在受保护的 V3 状态根中并以文件身份绑定。现有 Compose 环境合同接收该密钥，环境键值不会写进 Run Manifest。Case 记录使用创建前生成的绑定值命名独立 Collection，授权代次变化不改变 Collection。持久授权以 Qdrant 登记集合中的 Case 点为准。Qdrant 检查 JWT 所属 Case 和代次是否匹配已激活的登记点，撤销先同步更改登记，再验证旧令牌被拒绝。JWT 从受保护的 Case `.token` 文件交付，最长有效期一小时，撤销时移除。宿主中断后使用同一正式入口的 `recover`。
+
+真实 Docker Run `ws01stefee89db5d75244e0477624c` 的 A/B 均通过本 Collection 读写及双向跨 Collection 读写拒绝，错误密钥和访问授权登记集合的 Runtime JWT 被拒绝。A 从代次 `2ed74bbcd14a9e686bacd1bd47f86ba2` 换到 `c7cb9ea8e56139b8407a5248c68b3366`，撤销和重授权后均验证原 JWT 被拒绝，B 保持可用。原始记录为 `ws01-final-03-run.log` 和 `ws01-final-03-cases.log`。本轮自动化定向测试 119 项通过，含 103 项身份和门禁测试、14 项共享 V3 合同测试及 2 项 Qdrant 模拟拒绝测试。对应日志为 `ws01-final-03-tests.log`、`ws01-final-03-contract-tests.log` 和 `ws01-final-03-provider-tests.log`。
+
+Redis 遗留项保持登记。历史真实专项证据覆盖旧连接断开，正式入口仍待单独取证。Redis 换代后再次尝试旧凭据和 Redis 进程重启后的恢复仍未完成，本轮未改变 Redis 身份合同。Qdrant 令牌到期后的长时间中断恢复和 Docker 服务进程重启未包含在本轮宿主进程矩阵中。
+
+通过 `test_v3_qdrant_recovery_docker.py <RUN> <CASE-PREFIX>` 从正式入口启动独立宿主进程。Collection 创建、绑定、签发、激活、撤销和清理前后合计 12 次进程终止均完成恢复，六组重复恢复返回一致状态。激活前与清理副作用后，持锁进程尚存时发起的两次并发恢复均被拒绝。主日志为 `ws01-final-03-recovery.log`。
+
+独立管理请求返回空 Collection 列表，8 组已经清理的 Case 留有非秘密回执，旧 JWT 均被拒绝。测试容器、内部网络、卷及引导密钥按身份回收，并独立确认不存在。日志为 `ws01-final-03-cleanup.log`。首个已生成引导密钥但未通过镜像配置校验的预备 Run 也确认没有创建 Docker 资源，其密钥已回收。
