@@ -1,0 +1,158 @@
+# Use a unique project name and run ID; do not start without target and volume
+# attestation, approved test secrets, and an explicit initialization plan.
+name: omni-commerce-ai-test
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ws01_bootstrap
+      POSTGRES_PASSWORD_FILE: /run/ws01/postgres/bootstrap.password
+      POSTGRES_DB: ws01_test
+    volumes:
+      - test_postgres_data:/var/lib/postgresql/data
+      - ./.ws01-secrets/${WS01_TEST_RUN_ID:-${WS01_OPENSEARCH_RUN_ID:?Provide run ID}}/postgres/bootstrap.password:/run/ws01/postgres/bootstrap.password:ro
+    networks:
+      - test_data
+    healthcheck:
+      # The initdb server only listens on a local socket. The private service
+      # address also exercises the SCRAM host rule rather than loopback trust.
+      test:
+        - CMD-SHELL
+        - >-
+          password="$$(cat /run/ws01/postgres/bootstrap.password)" &&
+          test -n "$$password" &&
+          result="$$(PGPASSWORD="$$password" PGREQUIREAUTH=scram-sha-256 PGCONNECT_TIMEOUT=2
+          psql -X -w -h postgres -p 5432 -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"
+          -v ON_ERROR_STOP=1 -Atq -c 'SELECT 1')" &&
+          test "$$result" = 1
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 10s
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--aclfile", "/run/ws01/redis/users.acl"]
+    volumes:
+      - test_redis_data:/data
+      - ./.ws01-secrets/${WS01_TEST_RUN_ID:-${WS01_OPENSEARCH_RUN_ID:?Provide run ID}}/redis/users.acl:/run/ws01/redis/users.acl:ro
+      - ./.ws01-secrets/${WS01_TEST_RUN_ID:-${WS01_OPENSEARCH_RUN_ID:?Provide run ID}}/redis/health.password:/run/ws01/redis/health.password:ro
+    networks:
+      - test_data
+    healthcheck:
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$(cat /run/ws01/redis/health.password)\" redis-cli --user ws01-health ping | grep -qx PONG"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 10s
+
+  qdrant:
+    image: qdrant/qdrant:v1.12.6
+    environment:
+      QDRANT__SERVICE__API_KEY: ${WS01_TEST_QDRANT_API_KEY:?Provide a test-only Qdrant bootstrap key}
+      QDRANT__SERVICE__JWT_RBAC: "true"
+    volumes:
+      - test_qdrant_data:/qdrant/storage
+    networks:
+      - test_data
+    # The image is based on Debian; runtime availability and endpoint behavior
+    # must still be verified in an authorized isolated test stack.
+    healthcheck:
+      test:
+        - CMD
+        - bash
+        - -ec
+        - >-
+          exec 3<>/dev/tcp/127.0.0.1/6333;
+          printf 'GET /readyz HTTP/1.1\r\nHost: localhost\r\napi-key: %s\r\nConnection: close\r\n\r\n' "$$QDRANT__SERVICE__API_KEY" >&3;
+          IFS= read -r -t 3 line <&3;
+          [[ "$$line" == "HTTP/1.1 200 "* ]]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+    # A future readiness controller must also verify scoped authenticated access.
+
+  opensearch:
+    image: opensearchproject/opensearch:2.11.1
+    hostname: opensearch
+    environment:
+      DISABLE_SECURITY_PLUGIN: "false"
+      DISABLE_INSTALL_DEMO_CONFIG: "true"
+      OPENSEARCH_JAVA_OPTS: "-Xms512m -Xmx512m"
+    volumes:
+      - test_opensearch_data:/usr/share/opensearch/data
+      - ./infra/opensearch-test/opensearch.yml:/usr/share/opensearch/config/opensearch.yml:ro
+      - ./.ws01-secrets/${WS01_OPENSEARCH_RUN_ID:?Provide the unique run ID}/node:/usr/share/opensearch/config/ws01/node:ro
+      - ./.ws01-secrets/${WS01_OPENSEARCH_RUN_ID:?Provide the unique run ID}/public:/usr/share/opensearch/config/ws01/public:ro
+    networks:
+      - test_data
+
+  opensearch-bootstrap:
+    image: opensearchproject/opensearch:2.11.1
+    profiles: ["bootstrap"]
+    entrypoint: ["/bin/sh", "/run/ws01/bootstrap.sh"]
+    environment:
+      WS01_RUN_ID: ${WS01_OPENSEARCH_RUN_ID:?Provide the unique run ID}
+    volumes:
+      - ./.ws01-secrets/${WS01_OPENSEARCH_RUN_ID:?Provide the unique run ID}/admin:/run/ws01/admin:ro
+      - ./.ws01-secrets/${WS01_OPENSEARCH_RUN_ID:?Provide the unique run ID}/public:/run/ws01/public:ro
+      - ./.ws01-secrets/${WS01_OPENSEARCH_RUN_ID:?Provide the unique run ID}/state:/run/ws01/state
+      - ./infra/opensearch-test/security:/run/ws01/security:ro
+      - ./infra/opensearch-test/security_index.py:/run/ws01/security_index.py:ro
+      - ./infra/opensearch-test/bootstrap.sh:/run/ws01/bootstrap.sh:ro
+    networks:
+      - test_data
+
+  opensearch-health:
+    image: python:3.11-slim
+    profiles: ["health"]
+    command: ["python", "-B", "/run/ws01/healthcheck.py"]
+    volumes:
+      - ./.ws01-secrets/${WS01_OPENSEARCH_RUN_ID:?Provide the unique run ID}/health:/run/ws01/health:ro
+      - ./.ws01-secrets/${WS01_OPENSEARCH_RUN_ID:?Provide the unique run ID}/public:/run/ws01/public:ro
+      - ./infra/opensearch-test/healthcheck.py:/run/ws01/healthcheck.py:ro
+      - ./infra/opensearch-test/negative-check.py:/run/ws01/negative-check.py:ro
+    networks:
+      - test_data
+
+  opensearch-badcert:
+    image: python:3.11-slim
+    profiles: ["health"]
+    command: ["python", "-B", "/run/ws01/negative-check.py", "wrongcert"]
+    volumes:
+      - ./.ws01-secrets/${WS01_OPENSEARCH_RUN_ID:?Provide the unique run ID}/wrong:/run/ws01/wrong:ro
+      - ./.ws01-secrets/${WS01_OPENSEARCH_RUN_ID:?Provide the unique run ID}/public:/run/ws01/public:ro
+      - ./infra/opensearch-test/negative-check.py:/run/ws01/negative-check.py:ro
+    networks:
+      - test_data
+
+  minio:
+    image: minio/minio:RELEASE.2025-01-20T14-49-07Z
+    environment:
+      MINIO_ROOT_USER: ${WS01_TEST_MINIO_ROOT_USER:?Provide a test-only MinIO bootstrap user}
+      MINIO_ROOT_PASSWORD: ${WS01_TEST_MINIO_ROOT_PASSWORD:?Provide a test-only MinIO bootstrap password}
+    command: server /data
+    volumes:
+      - test_minio_data:/data
+    networks:
+      - test_data
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 15s
+    # Root is for future bootstrap only; no application/runtime is configured.
+
+networks:
+  test_data:
+    internal: true
+
+volumes:
+  test_postgres_data:
+  test_redis_data:
+  test_qdrant_data:
+  test_opensearch_data:
+  test_minio_data:

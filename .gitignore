@@ -27,6 +27,7 @@ __pycache__/
 venv/
 env/
 backend/.venv/
+backend/.venv-ws01/
 ENV/
 
 # -----------------------------
@@ -65,6 +66,8 @@ pip-wheel-metadata/
 # Local environment / secrets
 # Keep example files tracked
 # -----------------------------
+/.ws01-secrets/
+/.ws01-runs/
 .env
 .env.*
 !.env.example

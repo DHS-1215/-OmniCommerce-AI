@@ -72,3 +72,22 @@ Conda 共用环境、Docker 卷误用、异步连接跨事件循环、服务名/
 ## WS01-FINAL-01 执行记录
 
 当前状态：`IN_PROGRESS`。Redis Case 适配器增加运行身份校验和本 Case 前缀读写检查，已做 Mock 测试；统一 V3 Case 入口和五服务正式 Docker 验收尚未完成。身份持久绑定、异常恢复及清理安全边界仍需在正式入口实现并验证。不得用历史专项探针或本轮 Mock 测试代替验收。
+
+## WS01-FINAL-02 执行记录
+
+状态为 `IN_PROGRESS`。Redis 接入正式 V3 Case 入口。使用 `lifecycle.py prepare --service redis --context desktop-linux` 生成新 Run，按 Run ID 执行 `new-redis-secrets.ps1`、`create-only` 和获准的 `start`。通过以下入口操作已就绪 Run。
+
+```powershell
+python infra/test-safety/lifecycle.py case --run <RUN> --context desktop-linux --case a provision
+python infra/test-safety/lifecycle.py case --run <RUN> --context desktop-linux --case a verify --peer b
+python infra/test-safety/lifecycle.py case --run <RUN> --context desktop-linux --case a revoke
+python infra/test-safety/lifecycle.py case --run <RUN> --context desktop-linux --case a rotate
+python infra/test-safety/lifecycle.py case --run <RUN> --context desktop-linux --case a cleanup
+python infra/test-safety/lifecycle.py case --run <RUN> --context desktop-linux --case a recover
+```
+
+Runtime 凭据文件在 ACL 受保护的 V3 状态根中，与 Case JSON 同名但扩展名为 `.password`，撤销或清理后移除。Redis 进程身份变化时拒绝恢复，已验证的恢复范围限于宿主进程中断且 Redis 进程保持原身份。
+
+真实 Docker Run `ws01stf427b755e53c273b486102e6` 验证 A/B 本范围读写及双向跨 Case key 读写与频道发布拒绝，撤销 A 后原凭据认证失败而 B 保持可访问，A 重新授权获得新代次。宿主进程在写入 `READY`、`REVOKED`、`CLEANED` 前被分别强制终止。三个窗口均在锁持有时拒绝并发恢复，随后由新进程恢复并重复确认。独立查询确认三组 Case ACL 用户和键不存在，Docker 容器、网络、卷及测试凭据均已回收。工作区保留 `ws01-final-02-redis.log`、`ws01-final-02-recovery.log` 和 `ws01-final-02-cleanup.log`。
+
+已建立连接的断开和轮换后旧凭据的再次尝试未在本轮正式验收单独取证，完整中断矩阵仍待补齐。PostgreSQL、Qdrant、OpenSearch 和 MinIO 尚未接入该入口。

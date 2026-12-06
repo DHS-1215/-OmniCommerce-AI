@@ -47,7 +47,7 @@ class RedisCases:
         if isinstance(user, bytes):
             user = user.decode('ascii', errors='replace')
         gate.require(user == case.username, 'REDIS_RUNTIME_IDENTITY_MISMATCH')
-        key = case.prefix + 'verify:' + secrets.token_hex(16)
+        key = case.prefix + 'verify'
         value = secrets.token_hex(16)
         gate.require(bool(client.set(key, value)), 'REDIS_RUNTIME_WRITE_FAILED')
         actual = client.get(key)
