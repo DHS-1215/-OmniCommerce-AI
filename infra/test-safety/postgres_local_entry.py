@@ -258,16 +258,26 @@ def execute(run, case_id, action, manifest_sha256, credential_identity, system_i
                                    command, sources, role, batch)
             gate.require(state in ('created', 'running', 'exited'), 'HELPER_STATE_UNKNOWN')
             verify()
-            if state == 'created':
+            replayable = recover and checked is not None and role == 'local-provisioner'
+            killed = False
+            if state == 'exited' and replayable and record['state'] == 'CREATED':
+                ended = json.loads(backend.call('inspect', '--type', 'container', container_id))
+                gate.require(len(ended) == 1 and ended[0]['Id'] == container_id and
+                             ended[0]['State']['Status'] == 'exited', 'HELPER_EXIT_UNKNOWN')
+                killed = ended[0]['State']['ExitCode'] == 137 and ended[0]['State']['Error'] == ''
+            if state == 'created' or killed:
                 backend.call('start', container_id)
-            if state in ('created', 'running'):
+            if state in ('created', 'running') or killed:
                 gate.require(backend.call('wait', container_id) == '0', 'HELPER_EXECUTION_FAILED')
             gate.require(inspect_helper(backend, container_id, case, image_id, network_id,
                                         command, sources, role, batch) == 'exited', 'HELPER_EXIT_UNKNOWN')
             raw = json.loads(backend.call('inspect', '--type', 'container', container_id))
             gate.require(len(raw) == 1 and raw[0]['Id'] == container_id and
                          raw[0]['State']['ExitCode'] == 0, 'HELPER_EXECUTION_FAILED')
-            result = backend.call('logs', container_id)
+            # A killed helper may have emitted a receipt before it exited. Only the
+            # latest execution of this same, attested container can supply one.
+            args = ['--since', raw[0]['State']['StartedAt']] if replayable else []
+            result = backend.call('logs', *args, container_id)
             result = validated_result(result, action, case_id, system_id, control_oid)
             verify()
             if record['state'] == 'COMPLETED':
