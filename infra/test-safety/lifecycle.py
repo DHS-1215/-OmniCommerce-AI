@@ -419,7 +419,8 @@ def validate_config(config, run, service, *, require_secret_files=True):
     if service == 'redis':
         for name in ('users.acl', 'health.password'):
             expected['/run/ws01/redis/' + name] = ('bind', str(ROOT / '.ws01-secrets' / run / 'redis' / name), True)
-        gate.require(item.get('command') == ['redis-server', '--aclfile', '/run/ws01/redis/users.acl'], 'REDIS_COMMAND_INVALID')
+        gate.require(item.get('command') in (gate.REDIS_LEGACY_COMMAND, gate.REDIS_DURABLE_COMMAND),
+                     'REDIS_COMMAND_INVALID')
     if service == 'minio':
         gate.require(item.get('command') in ('server /data', ['server', '/data']), 'MINIO_COMMAND_INVALID')
     if service == 'qdrant':

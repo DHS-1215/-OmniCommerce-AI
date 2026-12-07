@@ -25,6 +25,8 @@ SERVICES = {
     "minio": ("minio/minio:RELEASE.2025-01-20T14-49-07Z", "test_minio_data", "/data"),
 }
 RUN = re.compile(r"ws01st[0-9a-f]{24}\Z")
+REDIS_LEGACY_COMMAND = ['redis-server', '--aclfile', '/run/ws01/redis/users.acl']
+REDIS_DURABLE_COMMAND = [*REDIS_LEGACY_COMMAND, '--appendonly', 'yes', '--appendfsync', 'always']
 
 
 def opensearch_mounts(run):

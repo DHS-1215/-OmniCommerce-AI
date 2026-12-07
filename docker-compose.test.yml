@@ -33,7 +33,7 @@ services:
 
   redis:
     image: redis:7-alpine
-    command: ["redis-server", "--aclfile", "/run/ws01/redis/users.acl"]
+    command: ["redis-server", "--aclfile", "/run/ws01/redis/users.acl", "--appendonly", "yes", "--appendfsync", "always"]
     volumes:
       - test_redis_data:/data
       - ./.ws01-secrets/${WS01_TEST_RUN_ID:-${WS01_OPENSEARCH_RUN_ID:?Provide run ID}}/redis/users.acl:/run/ws01/redis/users.acl:ro

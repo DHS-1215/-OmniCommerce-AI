@@ -203,12 +203,21 @@ def execute(run, case_id, action, context, *, peer=None):
         identity = {'run': run, 'case': case_id, 'server': server, 'container': resources['container_id']}
         record = json.loads(read(store.root, path)) if os.path.lexists(path) else None
         states = ('PROVISIONING', 'READY', 'REVOKING', 'REVOKED', 'CLEANING', 'CLEANED')
+        restarted = False
         if record is not None:
+            recorded_server = record.get('server') if isinstance(record, dict) else None
             gate.require(type(record) is dict and
-                         record == dict(identity, state=record.get('state'), generation=record.get('generation'))
+                         isinstance(recorded_server, str) and re.fullmatch(r'[0-9a-f]{40}', recorded_server) and
+                         record == dict(identity, server=recorded_server, state=record.get('state'),
+                                        generation=record.get('generation'))
                          and record['state'] in states and
                          isinstance(record['generation'], str) and
                          re.fullmatch(r'[0-9a-f]{32}', record['generation']), 'CASE_RECORD_MISMATCH')
+            restarted = recorded_server != server
+            if restarted:
+                gate.require(action == 'recover' and record['state'] in ('READY', 'REVOKED', 'CLEANED') and
+                             backend.config()['services']['redis']['command'] == gate.REDIS_DURABLE_COMMAND,
+                             'REDIS_RESTART_RECOVERY_REQUIRED')
 
         def save(state, generation):
             nonlocal record
@@ -242,6 +251,23 @@ def execute(run, case_id, action, context, *, peer=None):
             gate.require(current['keys'] == '~' + case.prefix + '*' and
                          current['channels'] == '&' + case.prefix + '*' and
                          current['passwords'] in ([expected_hash], []), 'CASE_ACL_IDENTITY_MISMATCH')
+        if restarted:
+            if state == 'READY':
+                gate.require(read(store.root, credential) == password.encode('ascii') and
+                             next(admin.scan_iter(case.prefix + '*', 256), None) is not None,
+                             'REDIS_RESTART_DATA_OR_CREDENTIAL_MISSING')
+                if current is None:
+                    adapter.configure(case_id, password)
+                adapter.verify_runtime(case_id, client)
+            elif state == 'REVOKED':
+                if current is None:
+                    admin.execute_command('ACL', 'SETUSER', case.username, 'reset', 'off',
+                                          '~' + case.prefix + '*', '&' + case.prefix + '*')
+                gate.require(client.execute_command('PING', denied=('WRONGPASS',)) == 'WRONGPASS',
+                             'CASE_OLD_CREDENTIAL_ACCEPTED')
+            else:
+                gate.require(absent(), 'CASE_RESOURCE_REAPPEARED')
+            save(state, generation)
         if action == 'recover':
             action = {'PROVISIONING': 'provision', 'REVOKING': 'revoke', 'CLEANING': 'cleanup',
                       'READY': 'verify', 'REVOKED': 'revoke', 'CLEANED': 'cleanup'}[state]
