@@ -147,6 +147,12 @@ def exercise(run):
                  new_a.execute_command('GET', b.prefix+'restart', denied=('NOPERM',)) == 'NOPERM' and
                  all(client.execute_command('PING', denied=('WRONGPASS',)) == 'WRONGPASS'
                      for client in (old_a, old_b)), 'RESTART_SCOPE_CHANGED')
+    restored_b = invoke(run, 'b', 'rotate')
+    gate.require(restored_b['generation'] != rb['generation'] and
+                 old_b.execute_command('PING', denied=('WRONGPASS',)) == 'WRONGPASS',
+                 'REDIS_REVOKED_GENERATION_REUSED')
+    invoke(run, 'a', 'verify', 'b')
+    invoke(run, 'b', 'verify', 'a')
     for name in ('a', 'b'):
         invoke(run, name, 'cleanup')
     with attested(run, 'redis') as (store, backend, manifest, resources):

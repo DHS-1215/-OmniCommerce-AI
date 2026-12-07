@@ -53,6 +53,10 @@ def exercise(run):
         a.deny(old_a, a.target)
         b.deny(old_b, b.target)
         a.deny(a.token(), b.target)
+    restored_b = invoke(run, 'b', 'rotate')
+    gate.require(restored_b['generation'] != rb['generation'], 'QDRANT_REVOKED_GENERATION_REUSED')
+    invoke(run, 'a', 'verify', 'b')
+    invoke(run, 'b', 'verify', 'a')
     for name in ('a', 'b'):
         invoke(run, name, 'cleanup')
     with attested(run, 'qdrant') as (store, backend, manifest, resources):
