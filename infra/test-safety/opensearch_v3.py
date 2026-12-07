@@ -177,6 +177,14 @@ def cluster_identity(http):
     return result['cluster_uuid']
 
 
+def verify_security(backend, container):
+    admin, _ = admin_bundle(backend)
+    http = OpenSearchHTTP(backend, container, admin)
+    _, identity = http.request('GET', '/_plugins/_security/whoami')
+    gate.require(identity.get('is_admin') is True, 'OPENSEARCH_ADMIN_IDENTITY_INVALID')
+    return cluster_identity(http)
+
+
 def initialize_security(backend, container):
     admin, _ = admin_bundle(backend)
     http = OpenSearchHTTP(backend, container, admin)
