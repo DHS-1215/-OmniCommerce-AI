@@ -126,7 +126,7 @@ def execute(run, case_id, action, context, *, peer=None):
         lifecycle.require_reliable_locked_manifest(manifest, run, context)
         lifecycle.require_manifest(manifest, run, context, 'RUN_READY')
         service = manifest['service']
-        gate.require(manifest['version'] == 3 and service in ('redis', 'qdrant', 'opensearch'),
+        gate.require(manifest['version'] == 3 and service in ('redis', 'qdrant', 'opensearch', 'minio'),
                      'CASE_PROVIDER_UNAVAILABLE')
         backend = lifecycle.Docker(context, service, run)
         lifecycle.bind_inputs(stack, store, manifest, backend)
@@ -140,6 +140,13 @@ def execute(run, case_id, action, context, *, peer=None):
             lifecycle.verify_runtime(manifest, backend, observed)
             gate.require(backend.secret_identities() == manifest['secret_identities'],
                          'BOOTSTRAP_IDENTITY_CHANGED')
+
+        if service == 'minio':
+            from minio_case_lifecycle import execute_minio
+            verify()
+            result = execute_minio(store, backend, resources, case_id, action, peer)
+            verify()
+            return result
 
         if service == 'qdrant':
             from qdrant_case_lifecycle import execute_qdrant

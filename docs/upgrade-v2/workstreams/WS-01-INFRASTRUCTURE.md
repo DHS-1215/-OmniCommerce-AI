@@ -131,3 +131,13 @@ WS-01 保持 `IN_PROGRESS`。基线为 `381e445`。OpenSearch 通过 `lifecycle.
 同一 Run 上，通过正式入口对 Index 创建、身份绑定、凭据签发、激活、撤销、清理分别作前后进程终止，共 12 个终止点。六组均经新进程恢复并验证重复执行一致，激活和清理阶段的两次并发恢复均被拒绝。独立查询确认 A/B 和六个故障 Case 的 Index、Role、Role Mapping 及密文凭据均不存在。Docker 容器、内部网络、专用卷和引导凭据文件按身份回收并确认无残留。[记录文件名] `ws01-final-04-recovery.log` 与 `ws01-final-04-cleanup.log`。
 
 本轮恢复范围为 Case 阶段宿主进程终止。OpenSearch 服务重启和 Run 引导进程终止未纳入矩阵。PostgreSQL 与 MinIO 的统一入口接入，以及此前 Redis、Qdrant 的遗留验证仍未完成。
+
+## WS01-FINAL-05 执行记录
+
+WS-01 保持 `IN_PROGRESS`。基线为 `044d270`。MinIO 使用 `lifecycle.py prepare --service minio`、`create-only`、获准的 `start` 和统一 `case` 入口。Case 适配器在 V3 Run 锁内操作，复核 Docker 配置和数据卷身份，使用随机绑定值、现存 Bucket 的专用标签和精确 IAM Policy 核对资源归属。Runtime 仅获本桶对象读写、列举和删除权限。Root 引导材料和 Runtime 凭据使用 Windows DPAPI 加密持久化，客户端通过容器 tmpfs 临时接收对应凭据。
+
+真实 Docker Run `ws01st38d96268cd6ccf8c9eecec16` 达到 `RUN_READY`。两个独立非 Root 用户各自完成对象读写、列举和删除，验证双向跨桶列举、读写、桶标签管理和 MinIO 用户管理拒绝。错误密钥及身份错配被拒绝。撤销 A 后旧凭据读写失败，B 保持可用，A 换代后新凭据可用且旧代次仍失效。日志为 `ws01-final-05-run.log` 和 `ws01-final-05-cases.log`。MinIO 和共享 V3 定向回归 113 项通过，日志为 `ws01-final-05-tests.log`。
+
+Bucket 创建、Policy 配置、身份绑定、签发、激活、撤销和清理前后共 14 个独立宿主进程终止点全部恢复通过。七组重复恢复结果一致，激活和清理期间的两次并发恢复均被拒绝。核验身份后重启同一 MinIO 测试容器，新进程通过正式入口恢复 Case，原 Bucket 及授权继续可用，旧代次仍失效。日志为 `ws01-final-05-recovery.log` 和 `ws01-final-05-restart.log`。
+
+十个 Case 完成清理。独立管理查询确认 Bucket 列表为空、Case Policy、Runtime 用户和密文凭据均不存在，Docker 容器、网络、卷和 Root 引导密文按身份回收。日志为 `ws01-final-05-cleanup.log`。保留非秘密清理回执供幂等恢复使用。PostgreSQL 正式接入及宿主恢复缺口、Redis 活动连接撤销与换代复验及服务重启、Qdrant 服务重启与令牌过期中断、OpenSearch 服务重启与引导中断仍在遗留清单。

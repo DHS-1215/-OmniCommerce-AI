@@ -181,6 +181,9 @@ class Docker:
         self.env.update({k: 'not-used-for-selected-service' for k in defaults})
 
     def credentials(self):
+        if self.service == 'minio' and getattr(self, 'inputs', None) is not None:
+            gate.require(getattr(self, 'minio_bootstrap_bound', False), 'MINIO_BOOTSTRAP_UNBOUND')
+            return
         if self.service == 'qdrant' and getattr(self, 'inputs', None) is not None:
             gate.require(getattr(self, 'qdrant_key_bound', False), 'QDRANT_BOOTSTRAP_UNBOUND')
             return
@@ -665,6 +668,7 @@ def bind_inputs(stack, store, manifest, backend):
             expected = inputs.verify(manifest)
             if qdrant_key is not None:
                 expected['WS01_TEST_QDRANT_API_KEY'] = qdrant_key
+            expected.update(minio_env)
             gate.require(expected == backend.env and backend.inputs is inputs and
                          backend.run == inputs.run and backend.service == inputs.service,
                          'SNAPSHOT_BINDING_CHANGED')
@@ -677,6 +681,12 @@ def bind_inputs(stack, store, manifest, backend):
         inputs = run_inputs.Inputs(store, ROOT, manifest['run'], manifest['service'])
         _, backend.env = stack.enter_context(inputs.pinned())
         qdrant_key = None
+        minio_env = {}
+        if manifest['service'] == 'minio' and 'minio_bootstrap' in manifest:
+            from minio_case_lifecycle import bind_bootstrap
+            minio_env = bind_bootstrap(stack, store, manifest['run'], manifest['minio_bootstrap'])
+            backend.env.update(minio_env)
+            backend.minio_bootstrap_bound = True
         if manifest['service'] == 'opensearch' and 'opensearch_bootstrap' in manifest:
             from opensearch_v3 import bind_bootstrap
             bind_bootstrap(stack, backend, manifest['opensearch_bootstrap'])
@@ -734,6 +744,9 @@ def _prepare(service, context, backend_factory, store, run):
         if service == 'opensearch':
             from opensearch_v3 import prepare_bootstrap
             manifest['opensearch_bootstrap'] = prepare_bootstrap(run)
+        if service == 'minio':
+            from minio_case_lifecycle import prepare_bootstrap
+            manifest['minio_bootstrap'] = prepare_bootstrap(store, run)
         store.write(manifest, new=True)
     return manifest
 

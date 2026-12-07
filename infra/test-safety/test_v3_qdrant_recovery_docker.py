@@ -21,6 +21,8 @@ if provider == 'opensearch':
     from opensearch_case_lifecycle import OpenSearchCases as Cases
 elif provider == 'qdrant':
     from qdrant_case_lifecycle import QdrantLifecycle as Cases
+elif provider == 'minio':
+    from minio_case_lifecycle import MinioCases as Cases
 else:
     raise ValueError('Unknown provider')
 sys.argv = ['lifecycle.py', *sys.argv[4:]]
@@ -82,8 +84,9 @@ def terminate(run, case, operation, stage, side, concurrent, provider):
 
 
 def run_checks(run, prefix, provider='qdrant'):
-    gate.require(provider in ('qdrant', 'opensearch'), 'CASE_PROVIDER_UNKNOWN')
-    for stage in ('create', 'bind', 'issue', 'activate', 'revoke', 'cleanup'):
+    gate.require(provider in ('qdrant', 'opensearch', 'minio'), 'CASE_PROVIDER_UNKNOWN')
+    stages = ('create', 'configure') if provider == 'minio' else ('create',)
+    for stage in (*stages, 'bind', 'issue', 'activate', 'revoke', 'cleanup'):
         case = prefix + '-' + stage
         operation, expected = {'revoke': ('revoke', 'REVOKED'),
                                'cleanup': ('cleanup', 'CLEANED')}.get(stage, ('provision', 'READY'))

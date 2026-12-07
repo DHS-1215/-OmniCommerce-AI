@@ -472,8 +472,8 @@ class SnapshotTests(unittest.TestCase):
         self.assertFalse(self.paths[1].exists())
 
     def test_no_unsupported_secret_service(self):
-        with self.assertRaisesRegex(gate.Refused, 'V3_SECRET_INJECTION_UNAVAILABLE'):
-            life.prepare('minio', CTX, self.factory, self.store, RUN)
+        with self.assertRaisesRegex(gate.Refused, 'SERVICE_NOT_APPROVED'):
+            life.prepare('unapproved', CTX, self.factory, self.store, RUN)
         self.assertEqual(self.fake.events, [])
 
 

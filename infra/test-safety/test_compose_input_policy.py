@@ -55,9 +55,10 @@ class ControlledEnvironmentTests(unittest.TestCase):
                                             RUN, 'qdrant', policy.INTERPOLATION_NAMES)
         self.assertEqual(env['WS01_TEST_QDRANT_API_KEY'], policy._INERT)
 
-    def test_minio_still_refused_without_secret_injection(self):
-        with self.assertRaisesRegex(policy.PolicyRefused, 'V3_SECRET_INJECTION_UNAVAILABLE'):
-            policy.controlled_environment(HOST, RUN, 'minio', policy.INTERPOLATION_NAMES)
+    def test_minio_attestation_ignores_host_credentials(self):
+        env = policy.controlled_environment(dict(HOST, WS01_TEST_MINIO_ROOT_PASSWORD='external'),
+                                            RUN, 'minio', policy.INTERPOLATION_NAMES)
+        self.assertEqual(env['WS01_TEST_MINIO_ROOT_PASSWORD'], policy._INERT)
 
     def test_missing_systemroot_and_duplicate_case_refused(self):
         with self.assertRaisesRegex(policy.PolicyRefused, 'WINDOWS_SYSTEMROOT_UNKNOWN'):
