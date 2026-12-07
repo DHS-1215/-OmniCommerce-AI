@@ -153,3 +153,28 @@ WS-01 保持 `IN_PROGRESS`。基线为 `8be0a66`。只为新建的一次性测�
 独立 SQL 查询确认 Case 数据库、专用 Owner 和 Runtime Role、遗留会话及未完成登记均为零。测试容器、网络、卷和凭据按身份回收，非秘密回执保留。定向自动化回归 138 项通过。日志为 `ws01-final-06-cleanup.log` 与 `ws01-final-06-tests.log`。Redis、Qdrant 和 OpenSearch 的既有遗留问题继续登记，等待集中收尾和五服务统一回归。
 
 为保留历史本地辅助入口的行为，V3 测试表初始化和新增撤销换代操作使用专用协议参数。参数接线后在第二个独立 Run `ws01st5b73fcdddb4f1a362825a709` 重验创建、Runtime 读写、撤销会话、换代、旧密码拒绝和清理。第二个 Run 同样经独立 SQL 和 Docker 核验回收。日志为 `ws01-final-06-compatible.log`。
+
+## WS01-FINAL-07 执行记录
+
+WS-01 保持 `IN_PROGRESS`，基线为 `fd23f74`。本轮使用 `backend/.venv-ws01` 和 `desktop-linux`，各 Run 经正式 `prepare`、`create-only`、授权的 `start` 和 `case` 入口执行。测试脚本只在指定故障窗口暂停或终止进程，并独立核对服务身份、权限和清理结果。
+
+| 遗留项 | 正式入口证据 | 原始日志 |
+| --- | --- | --- |
+| Redis 活动连接撤销、换代与服务重启 | Run `ws01stc3e3fc946bc35a350ded2138` 已认证的 A 连接在撤销后没有收到读请求的响应并断开，B 的同一连接仍读到原值。A 轮换后新凭据工作，旧密码认证失败。相同容器重启后 Redis 进程 ID 改变，新宿主进程核验 A 的同代次凭据、持久化的测试值和 B 的已撤销代次。 | `ws01-final-07-redis-retry-run.log`、`ws01-final-07-redis-retry.log` |
+| Qdrant 待激活 JWT 过期与服务重启 | Run `ws01st425941d1edb70e18f0fa6cbf` 在 A 的授权记录为 `ACTIVATING`、Qdrant grant 为 `inactive` 时终止宿主 PID 12616，并发恢复被拒绝。测试 TTL 为 90 秒，实时时间跨过到期点后由新进程恢复，A 在原 Collection 上使用新代次，旧 JWT 被拒绝，B 的正在使用的代次未变化。同一容器实际重启后，A 新代次仍可读写，B 已撤销的未过期 JWT 被拒绝。 | `ws01-final-07-qdrant-run.log`、`ws01-final-07-qdrant.log` |
+| OpenSearch Run 引导中断与服务重启 | Run `ws01st721c6dddd9526c9d234bc22c` 在 Docker 容器已启动、Manifest 仍为 `STARTING/DISPATCHING` 时终止宿主 PID 20196。并发授权启动被锁拒绝，新进程以相同 Docker 资源完成引导并达到 `RUN_READY`。服务重启后，新进程核验原 Cluster UUID、A/B Index UUID、Role 和 Role Mapping。A 的现有证书继续工作，B 的旧证书被拒绝，B 换代后再次通过双向 A/B 隔离。 | `ws01-final-07-opensearch-run.log`、`ws01-final-07-opensearch.log` |
+| PostgreSQL 数据库及辅助进程同时异常退出 | Run `ws01st4e896bf76044fd1053a35337` 在 `database-after` 处终止宿主 PID 24748。正式状态保留 `PROVISIONING` 和辅助容器的 `CREATED` 意图。一次 Docker kill 令数据库与辅助容器均以 137 退出。新进程在同一数据库容器恢复后重启已登记的同一辅助容器，接续 SQL 日志，A 的数据库、Owner、Runtime OID 仍为 16421、16419、16420，Case 授权代次保持一致。重复恢复、双向隔离、B 的有效凭据和旧密码拒绝均通过。 | `ws01-final-07-postgres-retry-run.log`、`ws01-final-07-postgres-retry.log` |
+
+Redis 使用 AOF 保留 Case 数据。新进程只有在 Docker 身份和持久化配置匹配时才恢复稳定的 Case 授权。旧 Run 保留原配置合同。Qdrant 待激活凭据过期时先确认并撤销该代次的 grant，再签发新代次。测试 TTL 仅能在创建一次性 Qdrant Run 时显式指定，正式默认仍为 3600 秒。PostgreSQL 仅为显式登记的 V3 本地 Run 重放符合原持久化意图且被强制终止的辅助容器，回执取自最近一次执行。
+
+Redis 用新 Run `ws01stb09ebcd48afc9cd07af86dc3` 补验服务重启后为 B 换代，确认旧凭据保持失效，两组有效凭据仍双向隔离。该 Run 经独立服务查询和 Docker 核验回收。日志为 `ws01-final-07-redis-recheck-run.log` 和 `ws01-final-07-redis-recheck.log`。
+
+Qdrant 用新 Run `ws01stf204a8c0cc9527b033933dfe` 再次等待待激活 JWT 实际过期，并补验服务重启后为 B 换代，旧 JWT 保持失效，两组有效 JWT 仍双向隔离。授权 grant、Collection、凭据和 Docker 资源均经独立核验回收。日志为 `ws01-final-07-qdrant-recheck-run.log` 和 `ws01-final-07-qdrant-recheck.log`。
+
+OpenSearch 已验证容器启动后、Security Plugin 导入前的引导恢复。若进程断在 `SECURITY_INITIALIZING` 内部且导入完成回执尚未持久化，当前仍返回 `OPENSEARCH_BOOTSTRAP_REQUIRES_REVIEW` 并保留现场。该更窄窗口的自动恢复或安全回收尚无真实证据。
+
+服务独立查询确认各 Case 命名空间、授权及凭据清理完成。Redis 查询 ACL 和键，Qdrant 查询 Collection 和 grant，OpenSearch 查询 Index、Role 和 Role Mapping，PostgreSQL 查询数据库、角色和会话。Docker 按 Run 身份核对容器、网络和卷；各脚本保留非秘密状态与回执。Redis 首次连接测试未获得可判定的 EOF，原始结果和清理分别保留在 `ws01-final-07-redis.log`、`ws01-final-07-redis-first-cleanup.log`。PostgreSQL 首次准备缺少该新目录的 SYSTEM 访问条目，未创建 Docker 资源，凭据已清理并使用新 Run 重试。首轮日志为 `ws01-final-07-postgres-run.log`。
+
+Windows 定向回归共 177 项通过。共享 V3 合同与 Docker Mock 为 148 项通过，服务定向测试为 29 项通过。9 项需要显式配置的一次性原生 PostgreSQL 16 socket，未运行。合并收集的首次回归因旧 Mock 文件重新装载 `gate`，导致 9 项引用不同的异常类；分两个 Python 进程重跑通过。对应日志为 `ws01-final-07-targeted-tests.log`、`ws01-final-07-v3-contract-tests.log` 和 `ws01-final-07-provider-tests-final.log`。MinIO 保留 FINAL-05 真实 Docker 证据，本轮仅运行定向回归。五服务统一回归留在 FINAL-08。
+
+最终只读复查覆盖本轮八个 Run，包括首次失败和两个补验 Run。按精确标签查询的服务容器、辅助容器、网络、卷数量均为零，各 Run 的引导凭据目录均不存在。日志为 `ws01-final-07-independent-cleanup.log`。

@@ -69,3 +69,7 @@
 - 分支和 HEAD 与本页记录一致；未运行项目测试、安装依赖、启动服务、操作数据库或调用真实模型 API；未 Commit、未 Push。
 
 以上是建设阶段的工程自检证据，不是应用运行结果；正式验收另见第 6 节。现存 P0/P1 与环境问题仍未解决。
+
+### WS01-FINAL-07 续作记录
+
+状态为 `IN_PROGRESS`。正式 V3 入口取得 Redis 活动会话撤销、凭据轮换及服务重启，Qdrant 待激活 JWT 实际过期及服务重启，OpenSearch 服务重启及 Docker 已启动但 Security Plugin 尚未导入时的 Run 引导恢复，以及 PostgreSQL 数据库与已登记辅助进程同时强制退出后的恢复证据。已核验本轮测试资源清理。Windows 定向回归 177 项通过，9 项原生 PostgreSQL 测试跳过。OpenSearch 的 Security Plugin 导入内部结果不确定时仍保留现场待复核。MinIO 保留既有证据，五服务统一回归留在 FINAL-08。[WS-01 执行与证据记录](workstreams/WS-01-INFRASTRUCTURE.md#ws01-final-07-执行记录)
