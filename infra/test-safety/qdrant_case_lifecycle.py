@@ -55,8 +55,9 @@ class QdrantHTTP:
 
 
 class QdrantLifecycle:
-    def __init__(self, root, run, container, case_id, http):
+    def __init__(self, root, run, container, case_id, http, *, ttl=3600):
         self.root, self.run, self.container, self.case_id, self.http = root, run, container, case_id, http
+        self.ttl = ttl
         self.path = root / f'{run}.qdrant.{case_id}.json'
         self.fixed = {'run': run, 'container': container, 'case': case_id}
         self.record = self.load() if os.path.lexists(self.path) else None
@@ -136,7 +137,10 @@ class QdrantLifecycle:
 
     def token(self, previous=False):
         row = dict(self.record, **self.record['previous']) if previous else self.record
-        return issue_token(self.http.key.encode('ascii'), self.identity(row), now=row['issued'])
+        return issue_token(self.http.key.encode('ascii'), self.identity(row), now=row['issued'], ttl=self.ttl)
+
+    def expired(self):
+        return time.time() >= self.record['issued'] + self.ttl
 
     @property
     def credential(self):
@@ -150,7 +154,7 @@ class QdrantLifecycle:
                      self.collection(self.identity().collection) is not None, 'QDRANT_CASE_NOT_ACTIVE')
         token = self.token()
         gate.require(read(self.root, self.credential) == token.encode('ascii'), 'QDRANT_CREDENTIAL_CHANGED')
-        gate.require(time.time() < self.record['issued'] + 3600, 'QDRANT_CREDENTIAL_EXPIRED')
+        gate.require(not self.expired(), 'QDRANT_CREDENTIAL_EXPIRED')
         sample = {'id': self.point_id, 'vector': [1, 0, 0, 0],
                   'payload': {'ws01_verification': self.identity().binding}}
         sample_path = self.target + '/points/' + sample['id']
@@ -164,20 +168,44 @@ class QdrantLifecycle:
         self.deny('invalid-test-key', self.target)
         self.deny(token, self.registry)
         if peer is not None:
-            other = QdrantLifecycle(self.root, self.run, self.container, peer, self.http)
+            other = QdrantLifecycle(self.root, self.run, self.container, peer, self.http, ttl=self.ttl)
             gate.require(other.record is not None and other.record['state'] == 'READY' and
                          other.grant() == other.payload('active'), 'QDRANT_PEER_NOT_READY')
             self.deny(token, other.target + '/points/' + other.point_id)
             self.deny(token, other.target + '/points?wait=true', 'PUT', {'points': [sample]})
-        previous = self.record['previous']
-        if previous is not None and time.time() < previous['issued'] + 3600:
+        if self.record['previous'] is not None:
             self.deny(self.token(previous=True), self.target)
 
     def boundary(self, name, effect):
         """Keep named side effects available to the opt-in process-kill test."""
         effect()
 
+    def replace_expired_pending(self):
+        grant = self.grant()
+        allowed = ('inactive', 'revoked') if self.record['state'] == 'ISSUING' else (
+            'inactive', 'active', 'revoked')
+        gate.require(grant in tuple(self.payload(state) for state in allowed),
+                     'QDRANT_EXPIRED_GRANT_NOT_RECONCILABLE')
+        token = self.token()
+        present = os.path.lexists(self.credential)
+        if present:
+            gate.require(read(self.root, self.credential) == token.encode('ascii'), 'QDRANT_CREDENTIAL_CHANGED')
+        elif self.record['state'] == 'ACTIVATING':
+            gate.require(grant == self.payload('revoked'), 'QDRANT_CREDENTIAL_MISSING')
+        if grant != self.payload('revoked'):
+            self.write_grant('revoked')
+        self.deny(token, self.target)
+        if present:
+            self.credential.unlink()
+        previous = {key: self.record[key] for key in ('generation', 'issued')}
+        self.save('BINDING', generation=secrets.token_hex(16), issued=int(time.time()), previous=previous)
+
     def provision(self):
+        if not self.provision_pending():
+            self.replace_expired_pending()
+            gate.require(self.provision_pending(), 'QDRANT_REPLACEMENT_CREDENTIAL_EXPIRED')
+
+    def provision_pending(self):
         state = self.record['state']
         if state == 'CREATING':
             self.boundary('create', lambda: self.create_collection(self.identity().collection))
@@ -197,6 +225,8 @@ class QdrantLifecycle:
             self.save('ISSUING')
             state = 'ISSUING'
         if state == 'ISSUING':
+            if self.expired():
+                return False
             gate.require(self.grant() == self.payload('inactive'), 'QDRANT_GRANT_NOT_INACTIVE')
             def issue():
                 token = self.token().encode('ascii')
@@ -209,10 +239,12 @@ class QdrantLifecycle:
             self.save('ACTIVATING')
             state = 'ACTIVATING'
         if state == 'ACTIVATING':
+            if self.expired():
+                return False
             gate.require(self.grant() in (self.payload('inactive'), self.payload('active')),
                          'QDRANT_ACTIVATION_NOT_RECONCILABLE')
-            gate.require(read(self.root, self.credential) == self.token().encode('ascii') and
-                         time.time() < self.record['issued'] + 3600, 'QDRANT_CREDENTIAL_UNUSABLE')
+            gate.require(read(self.root, self.credential) == self.token().encode('ascii'),
+                         'QDRANT_CREDENTIAL_UNUSABLE')
             try:
                 self.boundary('activate', lambda: self.write_grant('active'))
                 self.verify()
@@ -224,6 +256,7 @@ class QdrantLifecycle:
         else:
             gate.require(state == 'READY', 'QDRANT_PROVISION_STATE_INVALID')
             self.verify()
+        return True
 
     def revoke(self):
         state = self.record['state']
@@ -305,8 +338,10 @@ class QdrantLifecycle:
                     registry=identity.registry, grant_point=self.point_id)
 
 
-def execute_qdrant(store, backend, resources, case_id, action, peer):
+def execute_qdrant(store, backend, resources, case_id, action, peer, *, test_ttl=None):
     gate.require(getattr(backend, 'qdrant_key_bound', False), 'QDRANT_BOOTSTRAP_UNBOUND')
+    gate.require(test_ttl is None or (type(test_ttl) is int and 15 <= test_ttl <= 120), 'QDRANT_TEST_TTL_INVALID')
     container = resources['container_id']
     http = QdrantHTTP(backend, container, backend.env['WS01_TEST_QDRANT_API_KEY'])
-    return QdrantLifecycle(store.root, backend.run, container, case_id, http).execute(action, peer)
+    return QdrantLifecycle(store.root, backend.run, container, case_id, http,
+                           ttl=3600 if test_ttl is None else test_ttl).execute(action, peer)

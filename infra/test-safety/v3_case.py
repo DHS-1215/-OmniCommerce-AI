@@ -160,7 +160,8 @@ def execute(run, case_id, action, context, *, peer=None):
         if service == 'qdrant':
             from qdrant_case_lifecycle import execute_qdrant
             verify()
-            result = execute_qdrant(store, backend, resources, case_id, action, peer)
+            result = execute_qdrant(store, backend, resources, case_id, action, peer,
+                                    test_ttl=manifest.get('qdrant_test_ttl'))
             verify()
             return result
         if service == 'opensearch':
