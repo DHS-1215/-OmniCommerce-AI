@@ -126,7 +126,9 @@ def execute(run, case_id, action, context, *, peer=None):
         lifecycle.require_reliable_locked_manifest(manifest, run, context)
         lifecycle.require_manifest(manifest, run, context, 'RUN_READY')
         service = manifest['service']
-        gate.require(manifest['version'] == 3 and service in ('redis', 'qdrant', 'opensearch', 'minio'),
+        if service == 'postgres':
+            gate.require(manifest.get('postgres_local_cases') is True, 'POSTGRES_LOCAL_CASE_NOT_ENROLLED')
+        gate.require(manifest['version'] == 3 and service in ('redis', 'qdrant', 'opensearch', 'minio', 'postgres'),
                      'CASE_PROVIDER_UNAVAILABLE')
         backend = lifecycle.Docker(context, service, run)
         lifecycle.bind_inputs(stack, store, manifest, backend)
@@ -140,6 +142,13 @@ def execute(run, case_id, action, context, *, peer=None):
             lifecycle.verify_runtime(manifest, backend, observed)
             gate.require(backend.secret_identities() == manifest['secret_identities'],
                          'BOOTSTRAP_IDENTITY_CHANGED')
+
+        if service == 'postgres':
+            from postgres_v3_case import execute_postgres
+            verify()
+            result = execute_postgres(store, backend, manifest, case_id, action, peer, verify)
+            verify()
+            return result
 
         if service == 'minio':
             from minio_case_lifecycle import execute_minio

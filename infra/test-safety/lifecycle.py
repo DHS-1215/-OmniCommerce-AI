@@ -708,16 +708,17 @@ def bind_inputs(stack, store, manifest, backend):
         raise ConfigDrift(snapshot_error(exc)) from None
 
 
-def prepare(service, context, backend_factory=Docker, store=None, run=None):
+def prepare(service, context, backend_factory=Docker, store=None, run=None, *, local_postgres=False):
     store = store or ManifestStore()
     with ExitStack() as stack:
         if isinstance(store, ManifestStore) and store.fixed_root:
             pin_state_root(stack, store)
-        return _prepare(service, context, backend_factory, store, run)
+        return _prepare(service, context, backend_factory, store, run, local_postgres=local_postgres)
 
 
-def _prepare(service, context, backend_factory, store, run):
+def _prepare(service, context, backend_factory, store, run, *, local_postgres=False):
     gate.require(service in gate.SERVICES, 'SERVICE_NOT_APPROVED')
+    gate.require(not local_postgres or service == 'postgres', 'LOCAL_POSTGRES_SERVICE_REQUIRED')
     run = run or 'ws01st' + secrets.token_hex(12)
     gate.require(bool(gate.RUN.fullmatch(run)), 'RUN_ID_INVALID')
     gate.require(not store.path(run).exists(), 'MANIFEST_EXISTS')
@@ -725,6 +726,8 @@ def _prepare(service, context, backend_factory, store, run):
     inputs, hashes = run_inputs.Inputs(store, ROOT, run, service).create(COMPOSE, ENV_FILE)
     manifest = {'version': 3, 'run': run, 'project': run, 'service': service, 'inputs': inputs,
                 'compose_sha256': hashes[0], 'env_sha256': hashes[1], 'state': 'PREPARED', 'resources': None}
+    if local_postgres:
+        manifest['postgres_local_cases'] = True
     backend = backend_factory(context, service, run)
     with ExitStack() as stack:
         bind_inputs(stack, store, manifest, backend)
@@ -1124,6 +1127,7 @@ def main():
     sub = parser.add_subparsers(dest='action', required=True)
     sub.add_parser('check-state-root')
     p = sub.add_parser('prepare'); p.add_argument('--context', required=True); p.add_argument('--service', required=True, choices=sorted(gate.SERVICES))
+    p.add_argument('--authorize-local-postgres', action='store_true')
     p = sub.add_parser('create-only'); p.add_argument('--context', required=True); p.add_argument('--run', required=True)
     p = sub.add_parser('start'); p.add_argument('--context', required=True); p.add_argument('--run', required=True); p.add_argument('--authorize-start', action='store_true')
     p = sub.add_parser('case')
@@ -1140,7 +1144,7 @@ def main():
             print('STATE_ROOT_VERIFIED')
             return 0
         elif args.action == 'prepare':
-            result = prepare(args.service, args.context)
+            result = prepare(args.service, args.context, local_postgres=args.authorize_local_postgres)
         elif args.action == 'create-only':
             result = create_only(args.run, args.context)
         elif args.action == 'case':

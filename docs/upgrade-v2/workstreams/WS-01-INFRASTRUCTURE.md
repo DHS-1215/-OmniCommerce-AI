@@ -141,3 +141,15 @@ WS-01 保持 `IN_PROGRESS`。基线为 `044d270`。MinIO 使用 `lifecycle.py pr
 Bucket 创建、Policy 配置、身份绑定、签发、激活、撤销和清理前后共 14 个独立宿主进程终止点全部恢复通过。七组重复恢复结果一致，激活和清理期间的两次并发恢复均被拒绝。核验身份后重启同一 MinIO 测试容器，新进程通过正式入口恢复 Case，原 Bucket 及授权继续可用，旧代次仍失效。日志为 `ws01-final-05-recovery.log` 和 `ws01-final-05-restart.log`。
 
 十个 Case 完成清理。独立管理查询确认 Bucket 列表为空、Case Policy、Runtime 用户和密文凭据均不存在，Docker 容器、网络、卷和 Root 引导密文按身份回收。日志为 `ws01-final-05-cleanup.log`。保留非秘密清理回执供幂等恢复使用。PostgreSQL 正式接入及宿主恢复缺口、Redis 活动连接撤销与换代复验及服务重启、Qdrant 服务重启与令牌过期中断、OpenSearch 服务重启与引导中断仍在遗留清单。
+
+## WS01-FINAL-06 执行记录
+
+WS-01 保持 `IN_PROGRESS`。基线为 `8be0a66`。只为新建的一次性测试 Run 使用 `lifecycle.py prepare --service postgres --context desktop-linux --authorize-local-postgres` 登记本地凭据模式。按既有 PostgreSQL 引导合同准备该 Run 的只读 `bootstrap.password` 后，通过 `create-only` 和授权的 `start` 启动。统一 `lifecycle.py case` 入口经 V3 锁和 Docker 实体校验，接入已固定镜像的本地辅助容器、`PostgresCases` SQL 状态机和 HMAC 绑定的只读凭据文件。正式 Broker、Registry 与 Grant 的外部授权流程继续独立。
+
+真实 PostgreSQL 16 Docker Run `ws01sted1968e4b77afbe64b9591e9` 上，A/B 两个 Runtime 独立读写。跨库连接和管理操作被拒绝，错误 Role 和密码被拒绝。状态由 Cluster 系统标识、控制库 OID、数据库与角色 OID 以及宿主凭据代次绑定。撤销禁用登录、清除 SCRAM 验证材料、撤回 CONNECT 并终止已核验的当前 Runtime 会话。已建立的 A 会话随后无法读数据，旧密码无法重连，B 仍可访问。A 换代后继续使用原数据库和角色 OID，旧密码被拒绝。日志为 `ws01-final-06-run.log` 与 `ws01-final-06-cases.log`。
+
+通过正式入口实际强制终止 19 个独立宿主进程，覆盖意图、凭据签发、Owner 与 Runtime Role、数据库创建、身份绑定、激活、撤销和数据清理前后，并覆盖数据库已删除而辅助容器回执尚未发布的窗口。新进程核验并接续原辅助容器，数据库创建后持锁期间的并发恢复被拒绝。独立重启同一测试容器后，正式入口复核活动代次，旧密码继续失效。重启与宿主中断矩阵分别验证，未覆盖数据库进程和辅助进程同时异常退出。日志为 `ws01-final-06-recovery.log` 与 `ws01-final-06-restart.log`。
+
+独立 SQL 查询确认 Case 数据库、专用 Owner 和 Runtime Role、遗留会话及未完成登记均为零。测试容器、网络、卷和凭据按身份回收，非秘密回执保留。定向自动化回归 138 项通过。日志为 `ws01-final-06-cleanup.log` 与 `ws01-final-06-tests.log`。Redis、Qdrant 和 OpenSearch 的既有遗留问题继续登记，等待集中收尾和五服务统一回归。
+
+为保留历史本地辅助入口的行为，V3 测试表初始化和新增撤销换代操作使用专用协议参数。参数接线后在第二个独立 Run `ws01st5b73fcdddb4f1a362825a709` 重验创建、Runtime 读写、撤销会话、换代、旧密码拒绝和清理。第二个 Run 同样经独立 SQL 和 Docker 核验回收。日志为 `ws01-final-06-compatible.log`。
