@@ -178,3 +178,20 @@ OpenSearch 已验证容器启动后、Security Plugin 导入前的引导恢复�
 Windows 定向回归共 177 项通过。共享 V3 合同与 Docker Mock 为 148 项通过，服务定向测试为 29 项通过。9 项需要显式配置的一次性原生 PostgreSQL 16 socket，未运行。合并收集的首次回归因旧 Mock 文件重新装载 `gate`，导致 9 项引用不同的异常类；分两个 Python 进程重跑通过。对应日志为 `ws01-final-07-targeted-tests.log`、`ws01-final-07-v3-contract-tests.log` 和 `ws01-final-07-provider-tests-final.log`。MinIO 保留 FINAL-05 真实 Docker 证据，本轮仅运行定向回归。五服务统一回归留在 FINAL-08。
 
 最终只读复查覆盖本轮八个 Run，包括首次失败和两个补验 Run。按精确标签查询的服务容器、辅助容器、网络、卷数量均为零，各 Run 的引导凭据目录均不存在。日志为 `ws01-final-07-independent-cleanup.log`。
+
+## WS01-FINAL-07-R1 OpenSearch 引导恢复
+
+基线为 `31a1ec0`。先前的 `SECURITY_INITIALIZING` 分支统一拒绝恢复，无法区分安全索引缺失、导入仍在运行、配置部分写入和配置已完整但宿主回执丢失。本轮在现有 V3 Run 锁内持久化集群 UUID 和导入意图，继续使用 Run 已封存的 Docker、TLS 和八份配置文件身份。容器 tmpfs 中的内核文件锁覆盖实际 `securityadmin` 进程，宿主退出后运行中的导入仍然排斥恢复执行者。
+
+正式 `lifecycle.py start --authorize-start` 核对集群、管理员证书、单节点上的 Security Plugin 版本，并通过保护索引的只读查询严格比对八种配置文档、索引 UUID 和插件健康。完整配置允许补写回执。只有精确的目标索引不存在响应允许重试，且实际导入前在同一容器锁内再次检查。部分配置、额外配置、内容不符及身份不明保留原状态和资源供复核。旧版无集群绑定的 `SECURITY_INITIALIZING` 意图继续拒绝自动接管。
+
+| Docker 场景 | 结果 | Run 和原始日志 |
+| --- | --- | --- |
+| 导入完成后、回执写入前强制终止 | 独立查询显示同一 Security Index UUID 和八份文档版本，恢复和重复恢复均未重写配置。锁持有时并发请求被拒绝。 | `ws01st0180b5fee3ea37e5e6395673`，`ws01-final-07-r1-receipt.log` |
+| SecurityAdmin JVM 正在运行时强制终止宿主 | 宿主 PID 10852 终止时观察到容器内 SecurityAdmin PID 676。恢复先收到 `OPENSEARCH_SECURITY_IMPORT_ACTIVE`。原导入完成后，新进程核验八份文档并补写 `RUN_READY`。 | `ws01stb0997b869598d853df0bf684`，`ws01-final-07-r1-during-retry.log` |
+| 持久化导入意图后、启动工具前强制终止 | 经真实查询确认安全索引不存在，新进程执行导入并达到 `RUN_READY`，重复恢复保留索引 UUID 和文档版本。 | `ws01st11e1721449d4c0cbd23a1582`，`ws01-final-07-r1-retry.log` |
+| SecurityAdmin 实际只写入 roles 文档 | 恢复返回 `OPENSEARCH_SECURITY_CONFIG_PARTIAL_OR_EXTRA`，保留 `STARTING`、容器、卷及原文档版本。正式 Case 清理入口拒绝该状态。 | `ws01st9b03dc025180e735cb7b8321`，`ws01-final-07-r1-partial-retry.log` |
+
+FINAL-07 原八个 Run 按精确标签和凭据目录再次独立复查，结果均为零，见 `ws01-final-07-r1-prior-cleanup.log`。原报告的导入内部边界描述没有关联另一个当时保留的 Run。本轮部分导入 Run 为新建的一次性故障样本。正式恢复与 Case 清理先证明失败关闭，随后测试程序独立核验容器、网络、卷和专有引导材料归属，再回收整个专用环境。相关日志保留容器 ID、网络 ID、卷、Cluster UUID、Security Index UUID、凭据目录及删除回执。R1 的八个 Run 独立复查见 `ws01-final-07-r1-independent-cleanup.log`。首次导入中断探针在 Docker 启动前查询进程失败，首次部分导入探针遇到单文档导入后的工具非零退出。两次均保留原日志并核验回收，再用新 Run 复验。
+
+OpenSearch 定向自动化 7 项通过，日志为 `ws01-final-07-r1-tests.log`。本轮补齐 FINAL-07 登记的 OpenSearch 引导恢复证据。WS-01 维持 `IN_PROGRESS`，下一阶段执行 FINAL-08 五服务统一回归。

@@ -7,6 +7,7 @@ import os
 import re
 import subprocess
 import time
+import yaml
 
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
@@ -22,6 +23,19 @@ SOURCE = gate.ROOT / 'infra/opensearch-test'
 CA = '/usr/share/opensearch/config/ws01/public/ca.pem'
 SECURITY_FILES = ('action_groups.yml', 'config.yml', 'internal_users.yml', 'nodes_dn.yml',
                   'roles.yml', 'roles_mapping.yml', 'tenants.yml', 'whitelist.yml')
+SECURITY_INDEX = '.opendistro_security'
+# The descriptor survives exec and stays held by securityadmin even if its Docker
+# client disappears with the Windows host process.
+BOOTSTRAP_LOCK = """
+import fcntl, os, sys
+fd = os.open('/dev/shm/ws01-security-bootstrap.lock', os.O_CREAT | os.O_RDONLY | os.O_NOFOLLOW, 0o600)
+try:
+    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+except BlockingIOError:
+    sys.exit(73)
+os.set_inheritable(fd, True)
+os.execvp(sys.argv[1], sys.argv[1:])
+"""
 SHELL = r'''
 set -eu
 umask 077
@@ -33,6 +47,10 @@ if [ "$1" != "anonymous" ]; then
 fi
 if [ "$1" = "bootstrap" ]; then
   shift
+  code=$(curl --silent --show-error --noproxy '*' --max-time 12 --proto '=https' \
+    --cacert /usr/share/opensearch/config/ws01/public/ca.pem --cert "$d/client.pem" --key "$d/client-key.pem" \
+    --head -o /dev/null -w '%{http_code}' https://localhost:9200/.opendistro_security)
+  [ "$code" = "404" ] || exit 74
   mkdir "$d/security"
   for name in "$@"; do
     IFS= read -r line; printf '%s' "$line" | base64 -d > "$d/security/$name"
@@ -40,7 +58,7 @@ if [ "$1" = "bootstrap" ]; then
   JAVA_TOOL_OPTIONS='-XX:ActiveProcessorCount=2 -Xmx256m' /usr/share/opensearch/plugins/opensearch-security/tools/securityadmin.sh -h localhost -p 9200 -cn ws01-opensearch-test -ff -cacert /usr/share/opensearch/config/ws01/public/ca.pem -cert "$d/client.pem" -key "$d/client-key.pem" -cd "$d/security"
 else
   mode=$1; shift
-  if [ "$mode" = "client" ]; then
+  if [ "$mode" = "client" ] || [ "$mode" = "inspect" ]; then
     set -- --cert "$d/client.pem" --key "$d/client-key.pem" "$@"
   fi
   curl --silent --show-error --noproxy '*' --max-time 12 --proto '=https' --cacert /usr/share/opensearch/config/ws01/public/ca.pem -w '\n%{http_code}' "$@"
@@ -140,28 +158,32 @@ class OpenSearchHTTP:
         self.backend, self.container, self.admin = backend, container, admin
 
     def exec(self, mode, args, data, timeout):
+        wrapper = ('python3', '-c', BOOTSTRAP_LOCK) if mode in ('bootstrap', 'inspect') else ()
         try:
             result = subprocess.run(self.backend.command(
-                'exec', '-i', self.container, 'bash', '-c', SHELL, 'ws01', mode, *args),
+                'exec', '-i', self.container, *wrapper, 'bash', '-c', SHELL, 'ws01', mode, *args),
                 input=b'\n'.join(base64.b64encode(value) for value in data) + b'\n',
                 capture_output=True, env=self.backend.process_env(), timeout=timeout)
         except subprocess.TimeoutExpired:
             raise gate.Refused('OPENSEARCH_TRANSPORT_TIMEOUT') from None
+        if mode in ('bootstrap', 'inspect'):
+            gate.require(result.returncode != 73, 'OPENSEARCH_SECURITY_IMPORT_ACTIVE')
+            gate.require(result.returncode != 74, 'OPENSEARCH_SECURITY_INDEX_ALREADY_EXISTS')
         gate.require(result.returncode == 0, 'OPENSEARCH_TRANSPORT_FAILED')
         return result.stdout
 
-    def request(self, method, path, body=None, *, client=None, statuses=(200,), parse=True):
+    def request(self, method, path, body=None, *, client=None, statuses=(200,), parse=True, inspect=False):
         cert = self.admin if client is None else client
         args = ['--request', method, '--header', 'Content-Type: application/json',
                 '--header', 'Accept: application/json']
         if body is not None:
             args += ['--data-binary', json.dumps(body, separators=(',', ':'))]
-        raw = self.exec('client' if cert else 'anonymous',
+        raw = self.exec('inspect' if inspect else 'client' if cert else 'anonymous',
                         [*args, 'https://localhost:9200' + path], list(cert), 20)
         content, _, status = raw.rpartition(b'\n')
         gate.require(status.isdigit() and int(status) in statuses,
                      'OPENSEARCH_HTTP_' + (status.decode('ascii') if status.isdigit() else 'UNKNOWN'))
-        if not parse or int(status) in (401, 403, 404, 503):
+        if not parse or (int(status) in (401, 403, 404, 503) and not inspect):
             return int(status), None
         try:
             return int(status), json.loads(content) if content else None
@@ -185,26 +207,76 @@ def verify_security(backend, container):
     return cluster_identity(http)
 
 
-def initialize_security(backend, container):
+def bootstrap_target(backend, container, *, wait=False):
     admin, _ = admin_bundle(backend)
     http = OpenSearchHTTP(backend, container, admin)
     deadline = time.monotonic() + 100
     while True:
         try:
-            status, _ = http.request('GET', '/', statuses=(200, 503), parse=False)
+            cluster = cluster_identity(http)
             break
         except gate.Refused as error:
-            if str(error) != 'OPENSEARCH_TRANSPORT_FAILED' or time.monotonic() >= deadline:
+            if not wait or str(error) not in ('OPENSEARCH_TRANSPORT_FAILED', 'OPENSEARCH_HTTP_503') or time.monotonic() >= deadline:
                 raise
             time.sleep(2)
-    # Run bootstrap only from STARTING on a freshly created, verified volume.
-    # The plugin refuses bootstrap if TLS/cluster identity changes.
-    gate.require(status in (200, 503), 'OPENSEARCH_BOOTSTRAP_TARGET_INVALID')
-    if status == 200:
-        found, _ = http.request('GET', '/.opendistro_security', statuses=(200, 404, 503), parse=False)
-        gate.require(found != 200, 'OPENSEARCH_SECURITY_INDEX_ALREADY_EXISTS')
-    http.exec('bootstrap', list(SECURITY_FILES),
-              [*admin, *(material_paths(backend.run)[name].read_bytes() for name in SECURITY_FILES)], 110)
     _, identity = http.request('GET', '/_plugins/_security/whoami')
-    gate.require(identity.get('is_admin') is True, 'OPENSEARCH_ADMIN_IDENTITY_INVALID')
-    return cluster_identity(http)
+    gate.require(identity == {'dn': 'CN=ws01-admin,O=OmniCommerce-Test', 'is_admin': True,
+                              'is_node_certificate_request': False}, 'OPENSEARCH_ADMIN_IDENTITY_INVALID')
+    _, result = http.request('GET', '/_nodes/plugins?filter_path=nodes.*.plugins.name,nodes.*.plugins.version')
+    nodes = result['nodes']
+    gate.require(len(nodes) == 1 and
+                 {'name': 'opensearch-security', 'version': '2.11.1.0'} in next(iter(nodes.values()))['plugins'],
+                 'OPENSEARCH_SECURITY_PLUGIN_IDENTITY_CHANGED')
+    return http, cluster
+
+
+def security_inventory(http, config):
+    status, result = http.request(
+        'GET', '/' + SECURITY_INDEX + '/_search?size=9&track_total_hits=true',
+        statuses=(200, 404), inspect=True)
+    if status == 404:
+        error = result.get('error', {})
+        gate.require(error.get('type') == 'index_not_found_exception' and error.get('index') == SECURITY_INDEX,
+                     'OPENSEARCH_SECURITY_ABSENCE_UNPROVEN')
+        return None
+    gate.require(result.get('timed_out') is False and result['_shards']['failed'] == 0 and
+                 result['_shards']['successful'] == result['_shards']['total'],
+                 'OPENSEARCH_SECURITY_INVENTORY_INCOMPLETE')
+    hits = result['hits']
+    rows = hits['hits']
+    gate.require(hits['total'] == {'value': len(config), 'relation': 'eq'} and
+                 len(rows) == len(config) and {row['_id'] for row in rows} == set(config),
+                 'OPENSEARCH_SECURITY_CONFIG_PARTIAL_OR_EXTRA')
+    for row in rows:
+        kind = row['_id']
+        source = row['_source']
+        gate.require(row['_index'] == SECURITY_INDEX and set(source) == {kind} and
+                     json.dumps(json.loads(base64.b64decode(source[kind], validate=True)), sort_keys=True) ==
+                     json.dumps(config[kind], sort_keys=True),
+                     'OPENSEARCH_SECURITY_CONFIG_MISMATCH')
+    _, health = http.request('GET', '/_plugins/_security/health')
+    gate.require(health.get('status') == 'UP', 'OPENSEARCH_SECURITY_PLUGIN_NOT_READY')
+    return security_index_identity(http)
+
+
+def security_index_identity(http):
+    _, index = http.request('GET', '/' + SECURITY_INDEX + '?flat_settings=true', inspect=True)
+    uuid = index[SECURITY_INDEX]['settings']['index.uuid']
+    gate.require(set(index) == {SECURITY_INDEX} and re.fullmatch(r'[A-Za-z0-9_-]{22}', uuid) and
+                 not index[SECURITY_INDEX]['aliases'], 'OPENSEARCH_SECURITY_INDEX_IDENTITY_CHANGED')
+    return uuid
+
+
+def initialize_security(backend, http, *, expected_index=None):
+    files = [material_paths(backend.run)[name].read_bytes() for name in SECURITY_FILES]
+    documents = [yaml.safe_load(file) for file in files]
+    config = {document['_meta']['type']: document for document in documents}
+    index = security_inventory(http, config)
+    if expected_index is not None:
+        gate.require(index == expected_index, 'OPENSEARCH_SECURITY_INDEX_IDENTITY_CHANGED')
+        return index
+    if index is None:
+        http.exec('bootstrap', list(SECURITY_FILES), [*http.admin, *files], 110)
+        index = security_inventory(http, config)
+        gate.require(index is not None, 'OPENSEARCH_SECURITY_IMPORT_UNVERIFIED')
+    return index

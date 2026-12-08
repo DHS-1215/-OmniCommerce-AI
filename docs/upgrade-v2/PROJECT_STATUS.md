@@ -73,3 +73,7 @@
 ### WS01-FINAL-07 续作记录
 
 状态为 `IN_PROGRESS`。正式 V3 入口取得 Redis 活动会话撤销、凭据轮换及服务重启，Qdrant 待激活 JWT 实际过期及服务重启，OpenSearch 服务重启及 Docker 已启动但 Security Plugin 尚未导入时的 Run 引导恢复，以及 PostgreSQL 数据库与已登记辅助进程同时强制退出后的恢复证据。已核验本轮测试资源清理。Windows 定向回归 177 项通过，9 项原生 PostgreSQL 测试跳过。OpenSearch 的 Security Plugin 导入内部结果不确定时仍保留现场待复核。MinIO 保留既有证据，五服务统一回归留在 FINAL-08。[WS-01 执行与证据记录](workstreams/WS-01-INFRASTRUCTURE.md#ws01-final-07-执行记录)
+
+### WS01-FINAL-07-R1 续作记录
+
+OpenSearch Security Plugin 引导中断的真实 Docker 验证已补齐。完整导入允许补写回执，证明索引缺失才允许重试，导入仍运行或配置部分写入时保留失败关闭。FINAL-07 登记场景的阶段验证已完成。WS-01 保持 `IN_PROGRESS`，下一阶段为 FINAL-08 五服务统一回归。[WS-01 证据记录](workstreams/WS-01-INFRASTRUCTURE.md#ws01-final-07-r1-opensearch-引导恢复)

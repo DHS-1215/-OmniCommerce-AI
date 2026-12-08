@@ -1042,10 +1042,31 @@ def start_run(run, context, *, authorized=False, backend_factory=Docker, store=N
 def _start_run(run, context, backend_factory, store, *, resumable=False):
     manifest = store.read(run)
     resuming = resumable and manifest.get('state') == 'STARTING'
+    if resumable and manifest.get('state') == 'RUN_READY':
+        require_manifest(manifest, run, context, 'RUN_READY')
+        from opensearch_v3 import bootstrap_target, security_index_identity, verify_security
+        with ExitStack() as guards:
+            backend = backend_factory(context, 'opensearch', run)
+            bind_inputs(guards, store, manifest, backend)
+            gate.require(backend.identity() == manifest['identity'], 'DOCKER_IDENTITY_CHANGED')
+            check_config_contract(manifest, backend)
+            current = backend.snapshot()
+            require_same_resources(manifest['resources'], current)
+            gate.require(current['state'] == 'running' and current['network_phase'] == 'NETWORK_CONNECTED' and
+                         backend.secret_identities() == manifest['secret_identities'], 'OPENSEARCH_RUN_CHANGED')
+            verify_runtime(manifest, backend, current)
+            index = manifest.get('opensearch_security_index')
+            if index is None:
+                cluster = verify_security(backend, current['container_id'])
+            else:
+                http, cluster = bootstrap_target(backend, current['container_id'])
+                gate.require(security_index_identity(http) == index, 'OPENSEARCH_SECURITY_INDEX_IDENTITY_CHANGED')
+            gate.require(cluster == manifest['opensearch_cluster'], 'OPENSEARCH_CLUSTER_CHANGED')
+        return manifest
     expected_state = 'STARTING' if resuming else 'CREATED_VERIFIED'
     require_manifest(manifest, run, context, expected_state)
     if resuming:
-        gate.require(manifest.get('opensearch_start') in ('DISPATCHING', 'SECURITY_READY'),
+        gate.require(manifest.get('opensearch_start') in ('DISPATCHING', 'SECURITY_INITIALIZING', 'SECURITY_READY'),
                      'OPENSEARCH_BOOTSTRAP_REQUIRES_REVIEW')
     guards = ExitStack()
     lock = None if resumable else store.claim(run)
@@ -1085,7 +1106,7 @@ def _start_run(run, context, backend_factory, store, *, resumable=False):
         running = current.get('state') == 'running' and current.get('network_phase') == 'NETWORK_CONNECTED'
         gate.require((resuming and running) or (current.get('state') == 'created' and
                      current.get('network_phase') == 'NETWORK_CONFIGURED_PENDING_START'), 'CREATED_SNAPSHOT_INVALID')
-        gate.require(manifest.get('opensearch_start') != 'SECURITY_READY' or running,
+        gate.require(manifest.get('opensearch_start') not in ('SECURITY_INITIALIZING', 'SECURITY_READY') or running,
                      'OPENSEARCH_BOOTSTRAP_TARGET_INVALID')
         require_same_resources(before, current)
         if manifest['version'] in (2, 3):
@@ -1124,19 +1145,40 @@ def _start_run(run, context, backend_factory, store, *, resumable=False):
             check_config_contract(manifest, backend)
             gate.require(backend.secret_identities() == manifest['secret_identities'], 'SECRET_FILE_IDENTITY_CHANGED')
         if manifest['service'] == 'opensearch':
-            from opensearch_v3 import initialize_security, verify_security
+            from opensearch_v3 import bootstrap_target, initialize_security, verify_security
             if manifest.get('opensearch_start') == 'SECURITY_READY':
-                gate.require(verify_security(backend, after['container_id']) == manifest.get('opensearch_cluster'),
-                             'OPENSEARCH_CLUSTER_CHANGED')
+                index = manifest.get('opensearch_security_index')
+                if index is None:
+                    cluster = verify_security(backend, after['container_id'])
+                else:
+                    http, cluster = bootstrap_target(backend, after['container_id'])
+                    gate.require(cluster == manifest.get('opensearch_import_cluster'), 'OPENSEARCH_CLUSTER_CHANGED')
+                    initialize_security(backend, http, expected_index=index)
+                gate.require(cluster == manifest.get('opensearch_cluster'), 'OPENSEARCH_CLUSTER_CHANGED')
             else:
-                if resumable:
+                initializing = manifest.get('opensearch_start') == 'SECURITY_INITIALIZING'
+                http, cluster = bootstrap_target(backend, after['container_id'], wait=not initializing)
+                if initializing:
+                    gate.require(manifest.get('opensearch_import_cluster') == cluster,
+                                 'OPENSEARCH_SECURITY_INTENT_IDENTITY_UNKNOWN')
+                elif resumable:
                     manifest['opensearch_start'] = 'SECURITY_INITIALIZING'
+                    manifest['opensearch_import_cluster'] = cluster
                     store.write(manifest)
-                manifest['opensearch_cluster'] = initialize_security(backend, after['container_id'])
+                manifest['opensearch_security_index'] = initialize_security(backend, http)
+                manifest['opensearch_cluster'] = cluster
                 if resumable:
                     manifest['opensearch_start'] = 'SECURITY_READY'
                     store.write(manifest)
                     predecessor = copy.deepcopy(manifest)
+            if resumable:
+                confirmed = backend.snapshot()
+                require_same_resources(after, confirmed)
+                gate.require(confirmed['state'] == 'running' and confirmed['network_phase'] == 'NETWORK_CONNECTED' and
+                             backend.identity() == manifest['identity'] and
+                             backend.secret_identities() == manifest['secret_identities'], 'OPENSEARCH_RUN_CHANGED')
+                verify_runtime(manifest, backend, confirmed, planned)
+                after = confirmed
         finishing = True
         manifest['state'] = 'RUN_READY'
         manifest['resources'] = after
@@ -1151,6 +1193,9 @@ def _start_run(run, context, backend_factory, store, *, resumable=False):
             retain_lock = False
             if complete:
                 raise gate.Refused('SUCCESS_PERSISTED_RUN_READY') from exc
+        if resumable and manifest.get('opensearch_start') in ('SECURITY_INITIALIZING', 'SECURITY_READY'):
+            # Keep the durable intent and exact resources available for read-only reinspection.
+            raise
         if isinstance(exc, ConfigDrift) and not start_attempted and manifest['state'] == 'CREATED_VERIFIED':
             print('CONFIG_DRIFT: phase=PRE_START code=' + error_code(exc), file=sys.stderr)
             raise

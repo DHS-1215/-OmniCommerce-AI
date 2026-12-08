@@ -1,11 +1,54 @@
 """OpenSearch V3 scope and host credential checks, without a Docker mutation."""
+import base64
+import json
 from pathlib import Path
 import unittest
 from unittest.mock import Mock
 
 import gate
 from opensearch_case_lifecycle import OpenSearchCases
-from opensearch_v3 import seal, unseal
+from opensearch_v3 import SECURITY_INDEX, seal, security_inventory, unseal
+
+
+class SecurityInventoryTests(unittest.TestCase):
+    def setUp(self):
+        self.http = Mock()
+        self.document = {'_meta': {'type': 'roles', 'config_version': 2}}
+        self.config = {'roles': self.document}
+        self.hit = {'_id': 'roles', '_index': SECURITY_INDEX, '_source': {
+            'roles': base64.b64encode(json.dumps(self.document).encode()).decode()}}
+        self.result = {'timed_out': False, '_shards': {'total': 1, 'successful': 1, 'failed': 0},
+                       'hits': {'total': {'value': 1, 'relation': 'eq'}, 'hits': [self.hit]}}
+
+    def test_absence_requires_explicit_index_error(self):
+        self.http.request.return_value = (404, {'error': {'type': 'index_not_found_exception',
+                                                          'index': SECURITY_INDEX}})
+        self.assertIsNone(security_inventory(self.http, self.config))
+        self.http.request.return_value = (404, {'error': {'type': 'index_not_found_exception',
+                                                          'index': 'other'}})
+        with self.assertRaisesRegex(gate.Refused, 'OPENSEARCH_SECURITY_ABSENCE_UNPROVEN'):
+            security_inventory(self.http, self.config)
+
+    def test_incomplete_and_modified_documents_block_recovery(self):
+        cases = [
+            (dict(self.result, timed_out=True), self.config, 'INVENTORY_INCOMPLETE'),
+            (self.result, dict(self.config, config={}), 'CONFIG_PARTIAL_OR_EXTRA'),
+            (self.result, {'roles': {'_meta': {'type': 'roles', 'config_version': True}}}, 'CONFIG_MISMATCH'),
+        ]
+        for result, config, reason in cases:
+            with self.subTest(reason=reason):
+                self.http.request.return_value = (200, result)
+                with self.assertRaisesRegex(gate.Refused, 'OPENSEARCH_SECURITY_' + reason):
+                    security_inventory(self.http, config)
+
+    def test_complete_inventory_requires_ready_plugin_and_exact_index(self):
+        metadata = {SECURITY_INDEX: {'settings': {'index.uuid': 'a' * 22}, 'aliases': {}}}
+        self.http.request.side_effect = [(200, self.result), (200, {'status': 'UP'}), (200, metadata)]
+        self.assertEqual(security_inventory(self.http, self.config), 'a' * 22)
+        metadata[SECURITY_INDEX]['aliases'] = {'foreign': {}}
+        self.http.request.side_effect = [(200, self.result), (200, {'status': 'UP'}), (200, metadata)]
+        with self.assertRaisesRegex(gate.Refused, 'OPENSEARCH_SECURITY_INDEX_IDENTITY_CHANGED'):
+            security_inventory(self.http, self.config)
 
 
 class OpenSearchV3Tests(unittest.TestCase):
