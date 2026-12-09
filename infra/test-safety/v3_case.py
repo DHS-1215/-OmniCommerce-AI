@@ -110,7 +110,7 @@ def read(root, path):
         return path.read_bytes()
 
 
-def execute(run, case_id, action, context, *, peer=None):
+def execute(run, case_id, action, context, *, peer=None, parent=None):
     import lifecycle
 
     gate.require(gate.RUN.fullmatch(run) and re.fullmatch(r'[a-z0-9][a-z0-9_-]{0,63}', case_id),
@@ -123,6 +123,7 @@ def execute(run, case_id, action, context, *, peer=None):
         stack.enter_context(run_lock(store, run))
         stack.enter_context(run_inputs.guard(store.path(run)))
         manifest = store.read(run)
+        gate.require(manifest.get('parent_run') == parent, 'CASE_REQUIRES_PARENT_RUN')
         lifecycle.require_reliable_locked_manifest(manifest, run, context)
         lifecycle.require_manifest(manifest, run, context, 'RUN_READY')
         service = manifest['service']
@@ -289,6 +290,8 @@ def execute(run, case_id, action, context, *, peer=None):
         elif action == 'verify':
             gate.require(state == 'READY', 'CASE_STATE_INVALID')
             adapter.verify_runtime(case_id, client)
+            gate.require(client.execute_command('ACL', 'GETUSER', case.username, denied=('NOPERM',)) == 'NOPERM',
+                         'CASE_ACL_ADMIN_ACCESS_ALLOWED')
             if other:
                 wrong = RedisClient(backend, resources['container_id'], other.username, password)
                 gate.require(wrong.execute_command('PING', denied=('WRONGPASS',)) == 'WRONGPASS',

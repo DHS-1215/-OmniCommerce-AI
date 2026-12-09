@@ -710,16 +710,16 @@ def bind_inputs(stack, store, manifest, backend):
 
 
 def prepare(service, context, backend_factory=Docker, store=None, run=None, *, local_postgres=False,
-            qdrant_test_ttl=None):
+            qdrant_test_ttl=None, parent=None):
     store = store or ManifestStore()
     with ExitStack() as stack:
         if isinstance(store, ManifestStore) and store.fixed_root:
             pin_state_root(stack, store)
         return _prepare(service, context, backend_factory, store, run, local_postgres=local_postgres,
-                        qdrant_test_ttl=qdrant_test_ttl)
+                        qdrant_test_ttl=qdrant_test_ttl, parent=parent)
 
 
-def _prepare(service, context, backend_factory, store, run, *, local_postgres=False, qdrant_test_ttl=None):
+def _prepare(service, context, backend_factory, store, run, *, local_postgres=False, qdrant_test_ttl=None, parent=None):
     gate.require(service in gate.SERVICES, 'SERVICE_NOT_APPROVED')
     gate.require(not local_postgres or service == 'postgres', 'LOCAL_POSTGRES_SERVICE_REQUIRED')
     gate.require(qdrant_test_ttl is None or
@@ -734,6 +734,8 @@ def _prepare(service, context, backend_factory, store, run, *, local_postgres=Fa
                 'compose_sha256': hashes[0], 'env_sha256': hashes[1], 'state': 'PREPARED', 'resources': None}
     if local_postgres:
         manifest['postgres_local_cases'] = True
+    if parent is not None:
+        manifest['parent_run'] = parent
     if qdrant_test_ttl is not None:
         manifest['qdrant_test_ttl'] = qdrant_test_ttl
     backend = backend_factory(context, service, run)
@@ -1023,13 +1025,17 @@ def _create_only(run, context, backend_factory, store):
             release_run_lock(lock)
 
 
-def start_run(run, context, *, authorized=False, backend_factory=Docker, store=None):
+def start_run(run, context, *, authorized=False, backend_factory=Docker, store=None, parent=None):
     """Start only an authorized, freshly reverified CREATED_VERIFIED run."""
     gate.require(authorized is True, 'START_AUTHORIZATION_REQUIRED')
     store = store or ManifestStore()
     with ExitStack() as stack:
         pin_state_root(stack, store)
         manifest = store.read(run)
+        gate.require(manifest.get('parent_run') == parent, 'USE_PARENT_RUN')
+        if manifest.get('service') == 'all':
+            from v3_multi_run import start_all
+            return start_all(run, context)
         resumable = (isinstance(store, ManifestStore) and store.fixed_root and
                      manifest.get('version') == 3 and manifest.get('service') == 'opensearch')
         if resumable:
@@ -1213,7 +1219,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest='action', required=True)
     sub.add_parser('check-state-root')
-    p = sub.add_parser('prepare'); p.add_argument('--context', required=True); p.add_argument('--service', required=True, choices=sorted(gate.SERVICES))
+    p = sub.add_parser('prepare'); p.add_argument('--context', required=True); p.add_argument('--service', required=True, choices=['all', *sorted(gate.SERVICES)])
     p.add_argument('--authorize-local-postgres', action='store_true')
     p.add_argument('--qdrant-test-ttl', type=int, help='Opt-in JWT lifetime for a disposable Qdrant fault test')
     p = sub.add_parser('create-only'); p.add_argument('--context', required=True); p.add_argument('--run', required=True)
@@ -1232,17 +1238,24 @@ def main():
             print('STATE_ROOT_VERIFIED')
             return 0
         elif args.action == 'prepare':
-            result = prepare(args.service, args.context, local_postgres=args.authorize_local_postgres,
-                             qdrant_test_ttl=args.qdrant_test_ttl)
-        elif args.action == 'create-only':
-            result = create_only(args.run, args.context)
-        elif args.action == 'case':
-            from v3_case import execute
-            print(json.dumps(execute(args.run, args.case, args.operation, args.context, peer=args.peer),
-                             sort_keys=True))
-            return 0
-        else:
+            if args.service == 'all':
+                from v3_multi_run import prepare_all
+                result = prepare_all(args.context, args.authorize_local_postgres,
+                                     qdrant_test_ttl=args.qdrant_test_ttl)
+            else:
+                result = prepare(args.service, args.context, local_postgres=args.authorize_local_postgres,
+                                 qdrant_test_ttl=args.qdrant_test_ttl)
+        elif args.action == 'start':
             result = start_run(args.run, args.context, authorized=args.authorize_start)
+            if result.get('service') == 'all':
+                print(json.dumps(result, sort_keys=True))
+                return 0
+        else:
+            from v3_multi_run import dispatch_cli
+            result = dispatch_cli(args)
+            if args.action == 'case' or result.get('service') == 'all':
+                print(json.dumps(result, sort_keys=True))
+                return 0
         print('RUN=' + result['run'] + ' STATE=' + result['state'])
         return 0
     except gate.Refused as exc:

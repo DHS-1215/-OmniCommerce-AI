@@ -77,3 +77,7 @@
 ### WS01-FINAL-07-R1 续作记录
 
 OpenSearch Security Plugin 引导中断的真实 Docker 验证已补齐。完整导入允许补写回执，证明索引缺失才允许重试，导入仍运行或配置部分写入时保留失败关闭。FINAL-07 登记场景的阶段验证已完成。WS-01 保持 `IN_PROGRESS`，下一阶段为 FINAL-08 五服务统一回归。[WS-01 证据记录](workstreams/WS-01-INFRASTRUCTURE.md#ws01-final-07-r1-opensearch-引导恢复)
+
+### WS01-FINAL-08 五服务统一 V3 验收
+
+WS-01 状态为 `PENDING_ACCEPTANCE`。五类服务通过同一个正式 V3 Run 的 A/B 双向隔离、授权与换代、并发保护，以及创建、换代、清理中断后的真实 Docker 恢复。最终独立复查本轮 25 个组件的容器、辅助容器、网络、卷和凭据均无残留。自动化回归共 308 项，299 通过、9 项原生 socket 测试跳过、0 失败、0 错误。等待负责人审查。[WS-01 验收证据](workstreams/WS-01-INFRASTRUCTURE.md#ws01-final-08-五服务统一-v3-case-验证)

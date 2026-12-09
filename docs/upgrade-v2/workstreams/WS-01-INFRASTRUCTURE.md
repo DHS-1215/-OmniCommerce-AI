@@ -1,6 +1,6 @@
 # WS-01 Infrastructure 与安全测试基础
 
-更新日期：2026-11-30。状态：NOT_STARTED。本文是 GOV-001 的规划交付，不代表工作组已启动或能力已验收。事实证据分级见 [基线报告](../BASELINE_REPORT.md)，统一约束见 [开发规范](../DEVELOPMENT_RULES.md)，依赖见 [工作组索引](README.md)。
+治理规划基线为 2026-11-30。当前执行状态见文末的 FINAL-08 记录。事实证据分级见 [基线报告](../BASELINE_REPORT.md)，统一约束见 [开发规范](../DEVELOPMENT_RULES.md)，依赖见 [工作组索引](README.md)。
 
 ## 1. 工作组目标
 
@@ -195,3 +195,21 @@ Windows 定向回归共 177 项通过。共享 V3 合同与 Docker Mock 为 148 
 FINAL-07 原八个 Run 按精确标签和凭据目录再次独立复查，结果均为零，见 `ws01-final-07-r1-prior-cleanup.log`。原报告的导入内部边界描述没有关联另一个当时保留的 Run。本轮部分导入 Run 为新建的一次性故障样本。正式恢复与 Case 清理先证明失败关闭，随后测试程序独立核验容器、网络、卷和专有引导材料归属，再回收整个专用环境。相关日志保留容器 ID、网络 ID、卷、Cluster UUID、Security Index UUID、凭据目录及删除回执。R1 的八个 Run 独立复查见 `ws01-final-07-r1-independent-cleanup.log`。首次导入中断探针在 Docker 启动前查询进程失败，首次部分导入探针遇到单文档导入后的工具非零退出。两次均保留原日志并核验回收，再用新 Run 复验。
 
 OpenSearch 定向自动化 7 项通过，日志为 `ws01-final-07-r1-tests.log`。本轮补齐 FINAL-07 登记的 OpenSearch 引导恢复证据。WS-01 维持 `IN_PROGRESS`，下一阶段执行 FINAL-08 五服务统一回归。
+
+## WS01-FINAL-08 五服务统一 V3 Case 验证
+
+基线为 `efce7fe`，分支为 `feature/v2-governance-foundation`。使用原有 `backend/.venv-ws01` 的 CPython 3.11.16 和 Docker Desktop 的 `desktop-linux`。后端锁定依赖和基础设施的三个固定版本补充包均与实际环境匹配。原工作区的锁文件和补充包清单指纹记录在 `ws01-final-08-env-inputs.log`，环境校验见 `ws01-final-08-env-profile.log`。默认精确同步配置会安装业务项目包并移除三个基础设施补充包，本轮按已有测试环境配置检查。
+
+正式入口以 `lifecycle.py prepare --service all --authorize-local-postgres` 创建统一 V3 Run。它登记五个确定性的组件身份，保留各服务已验证的专用 Docker 项目、内部网络、数据卷及凭据隔离。组件 Manifest 反向登记同一父 Run，组件 ID 直调被 `USE_PARENT_RUN` 拒绝。所有 Case 使用父 Run ID 和同一组 A/B 身份。父 Run 互斥锁覆盖全部组件，原子记录每项操作意图、正在处理的服务、各服务回执及授权代次。恢复通过现有服务入口重新核验已完成组件并接续未完成组件。
+
+首轮统一 Run 为 `ws01stdb28da7bab0175676c528280`。创建、授权换代和清理的故障断点均通过真正终止宿主进程触发。分别在 Redis 创建返回、Qdrant 换代返回及 OpenSearch 清理返回后中断，每次都停在父 Run 回执持久化前。原日志 `ws01-final-08-docker.log` 保存断点 PID、恢复时的代次、双向隔离和各组件资源身份。挂载源格式不一致的一次复验 Run `ws01ste8226b2d916f24a78e51aced` 在 PostgreSQL 启动前被原校验拒绝，已核验容器、卷、网络及引导材料后回收，原始失败和清理记录位于 `ws01-final-08-recheck-create.log` 和 `ws01-final-08-recheck-failed-cleanup.log`。
+
+复验统一 Run `ws01st87810ee8c68e7c4305741f18` 的 Case `a` 和 `b` 在五个组件中完成创建、身份核验、双向读写隔离、授权撤销、代次更替和重复清理。PostgreSQL 回执记录了已建立会话终止及旧密码被拒绝。Redis 既有连接已关闭，旧密码返回 `WRONGPASS`。Qdrant、OpenSearch 和 MinIO 的旧凭据也通过实际数据面请求验证失效。Case B 保留原授权代次。复验日志保存运行身份的实际请求和响应，以及 41 份产物的明文凭据匹配检查。日志为 `ws01-final-08-retry-docker.log`。
+
+同一复验 Run 暂停已核验的 Qdrant 容器后，统一入口返回 `CONTAINER_STATE_INVALID`，保留此前 PostgreSQL 和 Redis 的回执。解除暂停后通过新进程恢复成功。创建、换代和清理三个终止点均复验通过，恢复保留已完成组件的代次，父 Run 锁阻止并发状态覆盖。服务独立查询确认 PostgreSQL 数据库、角色、会话和未完成登记、Redis ACL 和键、Qdrant Collection 和 Grant、OpenSearch Index 和角色映射，以及 MinIO Bucket、Policy 和用户均已清除。
+
+完整发现 308 项，最终回归 299 项通过、9 项跳过、0 失败、0 错误。跳过项需要显式配置的原生 PostgreSQL 16 Unix socket。首次全量回归发现旧 `start` CLI 调用兼容问题，保留原始日志并修正公开入口后全量复跑。最终 Docker 启动复验 Run `ws01st3d497e72f64e074c7dab2d2c` 验证缺少启动授权时拒绝，授权后启动及重复核验成功。此前启动复验 Run `ws01sta421ea58f688f8860beed516` 因 Redis 挂载源格式同样被安全门禁拦截，未启动，按归属核验回收。见 `ws01-final-08-regression.log`、`ws01-final-08-regression-final.log`、`ws01-final-08-final-start-retry.log` 和 `ws01-final-08-final-start-failed-cleanup.log`。
+
+最终按五个父 Run 的精确身份独立复查 25 个组件。Docker 服务容器、辅助容器、网络、卷、引导材料和 Case 凭据残留均为零。脱敏的持久化配置快照与 Case 回执用于审计。所有 Docker 操作均限定在新建测试项目，组件仍使用内部网络和已核验的挂载，无宿主端口。证据见 `ws01-final-08-independent-cleanup.log`。
+
+**状态为 `PENDING_ACCEPTANCE`。** FINAL-08 的五服务集成与清理证据已齐备，提交负责人审查。
