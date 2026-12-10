@@ -923,19 +923,27 @@ def pin_state_root(stack, store):
                 run_inputs.state_acl(directory)
 
 
-def create_only(run, context, backend_factory=Docker, store=None):
+def create_only(run, context, backend_factory=Docker, store=None, *, parent=None):
     store = store or ManifestStore()
     with ExitStack() as stack:
         pin_state_root(stack, store)
+        if parent is not None:
+            from postgres_local_lock import run_lock
+            stack.enter_context(run_lock(store, run))
+            return _create_only(run, context, backend_factory, store, parent=parent)
         return _create_only(run, context, backend_factory, store)
 
 
-def _create_only(run, context, backend_factory, store):
+def _create_only(run, context, backend_factory, store, *, parent=None):
     """Create and verify a previously prepared run; never start a container."""
     manifest = store.read(run)
-    require_manifest(manifest, run, context, 'PREPARED')
+    gate.require(manifest.get('parent_run') == parent, 'USE_PARENT_RUN')
+    recoverable = parent is not None
+    initial = manifest['state']
+    gate.require(initial == 'PREPARED' or (recoverable and initial in ('CREATING', 'CREATED')), 'RUN_STATE_INVALID')
+    require_manifest(manifest, run, context, initial)
     guards = ExitStack()
-    lock = store.claim(run)
+    lock = None if recoverable else store.claim(run)
     retain_lock = False
     entered = False
     create_attempted = False
@@ -943,6 +951,9 @@ def _create_only(run, context, backend_factory, store):
 
     def submitted():
         nonlocal create_attempted
+        if recoverable:
+            manifest['create_phase'] = 'SUBMITTED'
+            store.write(manifest)
         create_attempted = True
 
     backend = None
@@ -952,16 +963,20 @@ def _create_only(run, context, backend_factory, store):
                 guards.enter_context(run_inputs.guard(lock.absolute()))
             manifest = store.read(run)
             require_reliable_locked_manifest(manifest, run, context)
+            gate.require(manifest.get('parent_run') == parent, 'USE_PARENT_RUN')
         except BaseException:
             retain_lock = True
             raise
-        require_manifest(manifest, run, context, 'PREPARED')
+        require_manifest(manifest, run, context, initial)
         entered = True
         backend = backend_factory(context, manifest['service'], run)
         bind_inputs(guards, store, manifest, backend)
         gate.require(backend.identity() == manifest['identity'], 'DOCKER_IDENTITY_CHANGED')
         check_config_contract(manifest, backend)
-        backend.fresh()
+        dispatch_required = initial == 'PREPARED' or (
+            initial == 'CREATING' and manifest.get('create_phase') == 'INTENT')
+        if dispatch_required:
+            backend.fresh()
         backend.credentials()
         try:
             validate_config(backend.config(), run, manifest['service'])
@@ -973,14 +988,28 @@ def _create_only(run, context, backend_factory, store):
         if manifest['version'] == 3:
             backend.verify_inputs()
         planned = before_mutation(manifest, backend)
-        dispatch = plan_mutation(backend)
-        manifest['state'] = 'CREATING'; store.write(manifest)
-        if planned is not None:
-            gate.require(backend.image_id() == planned['Image'], 'RUNTIME_IMAGE_CHANGED')
-        dispatch(submitted)
+        if recoverable:
+            binding = contract_hash({'shared_sha256': manifest['contracts']['shared_sha256'],
+                                     'secret_identities': secret_identities})
+            if initial == 'PREPARED':
+                manifest.update(create_phase='INTENT', secret_identities=secret_identities,
+                                secret_binding_sha256=binding)
+            else:
+                gate.require(manifest.get('secret_identities') == secret_identities and
+                             manifest.get('secret_binding_sha256') == binding and
+                             manifest.get('create_phase') in ('INTENT', 'SUBMITTED'),
+                             'CREATE_RECOVERY_INTENT_UNKNOWN')
+        if dispatch_required:
+            dispatch = plan_mutation(backend)
+            manifest['state'] = 'CREATING'
+            store.write(manifest)
+            if planned is not None:
+                gate.require(backend.image_id() == planned['Image'], 'RUNTIME_IMAGE_CHANGED')
+            dispatch(submitted)
         if manifest['version'] == 3:
             backend.verify_inputs()
-        manifest['state'] = 'CREATED'; store.write(manifest)
+        if not recoverable:
+            manifest['state'] = 'CREATED'; store.write(manifest)
         before = backend.snapshot()
         gate.require(before['state'] == 'created' and before['network_phase'] == 'NETWORK_CONFIGURED_PENDING_START', 'CONTAINER_STARTED_EARLY')
         gate.require(backend.identity() == manifest['identity'], 'DOCKER_IDENTITY_CHANGED')
@@ -988,9 +1017,14 @@ def _create_only(run, context, backend_factory, store):
         if manifest['version'] == 3:
             # Register the resource identity under the lock before inspecting
             # effective configuration. CREATED grants no start permission.
-            manifest['resources'] = before
+            if recoverable:
+                if manifest['resources'] is not None:
+                    require_same_resources(manifest['resources'], before)
+                verify_runtime(dict(manifest, resources=before), backend, before, planned)
+            manifest.update(state='CREATED', resources=before)
             store.write(manifest)
-            verify_runtime(manifest, backend, before, planned)
+            if not recoverable:
+                verify_runtime(manifest, backend, before, planned)
         predecessor = copy.deepcopy(manifest)
         if manifest['version'] in (2, 3):
             gate.require(backend.secret_identities() == secret_identities, 'SECRET_FILE_IDENTITY_CHANGED')
@@ -1011,6 +1045,8 @@ def _create_only(run, context, backend_factory, store):
             retain_lock = False
             if complete:
                 raise gate.Refused('SUCCESS_PERSISTED_CREATED_VERIFIED') from exc
+        if recoverable and manifest['state'] in ('CREATING', 'CREATED'):
+            raise
         if isinstance(exc, ConfigDrift) and not create_attempted and manifest['state'] == 'PREPARED':
             print('CONFIG_DRIFT: phase=CREATE_ONLY code=' + error_code(exc), file=sys.stderr)
             raise
@@ -1021,7 +1057,7 @@ def _create_only(run, context, backend_factory, store):
         raise
     finally:
         guards.close()
-        if not retain_lock:
+        if lock is not None and not retain_lock:
             release_run_lock(lock)
 
 
@@ -1037,7 +1073,8 @@ def start_run(run, context, *, authorized=False, backend_factory=Docker, store=N
             from v3_multi_run import start_all
             return start_all(run, context)
         resumable = (isinstance(store, ManifestStore) and store.fixed_root and
-                     manifest.get('version') == 3 and manifest.get('service') == 'opensearch')
+                     manifest.get('version') == 3 and
+                     (manifest.get('service') == 'opensearch' or parent is not None))
         if resumable:
             from postgres_local_lock import run_lock
             stack.enter_context(run_lock(store, run))
@@ -1072,8 +1109,12 @@ def _start_run(run, context, backend_factory, store, *, resumable=False):
     expected_state = 'STARTING' if resuming else 'CREATED_VERIFIED'
     require_manifest(manifest, run, context, expected_state)
     if resuming:
-        gate.require(manifest.get('opensearch_start') in ('DISPATCHING', 'SECURITY_INITIALIZING', 'SECURITY_READY'),
-                     'OPENSEARCH_BOOTSTRAP_REQUIRES_REVIEW')
+        if manifest['service'] == 'opensearch':
+            gate.require(manifest.get('opensearch_start') in ('DISPATCHING', 'SECURITY_INITIALIZING', 'SECURITY_READY'),
+                         'OPENSEARCH_BOOTSTRAP_REQUIRES_REVIEW')
+        else:
+            gate.require(manifest.get('start_intent') == manifest['resources']['container_id'],
+                         'START_RECOVERY_INTENT_UNKNOWN')
     guards = ExitStack()
     lock = None if resumable else store.claim(run)
     start_attempted = False
@@ -1128,8 +1169,10 @@ def _start_run(run, context, backend_factory, store, *, resumable=False):
         if not running:
             dispatch = plan_mutation(backend, before['container_id'])
         if not resuming:
-            if resumable:
+            if resumable and manifest['service'] == 'opensearch':
                 manifest['opensearch_start'] = 'DISPATCHING'
+            elif resumable:
+                manifest['start_intent'] = before['container_id']
             manifest['state'] = 'STARTING'
             store.write(manifest)
         predecessor = copy.deepcopy(manifest)
@@ -1202,6 +1245,8 @@ def _start_run(run, context, backend_factory, store, *, resumable=False):
         if resumable and manifest.get('opensearch_start') in ('SECURITY_INITIALIZING', 'SECURITY_READY'):
             # Keep the durable intent and exact resources available for read-only reinspection.
             raise
+        if resumable and manifest.get('parent_run') and manifest['state'] == 'STARTING':
+            raise
         if isinstance(exc, ConfigDrift) and not start_attempted and manifest['state'] == 'CREATED_VERIFIED':
             print('CONFIG_DRIFT: phase=PRE_START code=' + error_code(exc), file=sys.stderr)
             raise
@@ -1222,6 +1267,7 @@ def main():
     p = sub.add_parser('prepare'); p.add_argument('--context', required=True); p.add_argument('--service', required=True, choices=['all', *sorted(gate.SERVICES)])
     p.add_argument('--authorize-local-postgres', action='store_true')
     p.add_argument('--qdrant-test-ttl', type=int, help='Opt-in JWT lifetime for a disposable Qdrant fault test')
+    p.add_argument('--run', help='Resume preparation of an existing multi-service Run')
     p = sub.add_parser('create-only'); p.add_argument('--context', required=True); p.add_argument('--run', required=True)
     p = sub.add_parser('start'); p.add_argument('--context', required=True); p.add_argument('--run', required=True); p.add_argument('--authorize-start', action='store_true')
     p = sub.add_parser('case')
@@ -1239,10 +1285,15 @@ def main():
             return 0
         elif args.action == 'prepare':
             if args.service == 'all':
-                from v3_multi_run import prepare_all
-                result = prepare_all(args.context, args.authorize_local_postgres,
-                                     qdrant_test_ttl=args.qdrant_test_ttl)
+                from v3_multi_run import prepare_all, resume_prepare
+                if args.run:
+                    gate.require(args.qdrant_test_ttl is None, 'MULTI_RUN_PREPARATION_INPUTS_ALREADY_RECORDED')
+                    result = resume_prepare(args.run, args.context, args.authorize_local_postgres)
+                else:
+                    result = prepare_all(args.context, args.authorize_local_postgres,
+                                         qdrant_test_ttl=args.qdrant_test_ttl)
             else:
+                gate.require(args.run is None, 'MULTI_RUN_REQUIRED')
                 result = prepare(args.service, args.context, local_postgres=args.authorize_local_postgres,
                                  qdrant_test_ttl=args.qdrant_test_ttl)
         elif args.action == 'start':

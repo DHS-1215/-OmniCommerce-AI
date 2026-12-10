@@ -42,7 +42,7 @@
 | 工作组 | 状态 | 当前交付/前置 |
 |---|---|---|
 | WS-00 Harness | NOT_STARTED | 大纲属于 GOV-001；规则专项待授权，测试门禁等待 WS-01 |
-| WS-01 Infrastructure | NOT_STARTED | 环境与测试隔离优先 |
+| WS-01 Infrastructure | PENDING_ACCEPTANCE | 环境与测试隔离优先 |
 | WS-02 Security/Database | NOT_STARTED | 开发等待安全测试环境 |
 | WS-03 LLM Gateway | NOT_STARTED | 等待环境及安全合同 |
 | WS-04 RAG | NOT_STARTED | 等待真实 Embedding、ACL、检索评测 |
@@ -81,3 +81,7 @@ OpenSearch Security Plugin 引导中断的真实 Docker 验证已补齐。完整
 ### WS01-FINAL-08 五服务统一 V3 验收
 
 WS-01 状态为 `PENDING_ACCEPTANCE`。五类服务通过同一个正式 V3 Run 的 A/B 双向隔离、授权与换代、并发保护，以及创建、换代、清理中断后的真实 Docker 恢复。最终独立复查本轮 25 个组件的容器、辅助容器、网络、卷和凭据均无残留。自动化回归共 308 项，299 通过、9 项原生 socket 测试跳过、0 失败、0 错误。等待负责人审查。[WS-01 验收证据](workstreams/WS-01-INFRASTRUCTURE.md#ws01-final-08-五服务统一-v3-case-验证)
+
+### WS01-FINAL-08-R1 技术审查阻断项修复
+
+WS-01 重新提交 `PENDING_ACCEPTANCE`。父子 Run 引导中断、旧 PostgreSQL 宿主入口拒绝父组件，以及 PostgreSQL 换代父回执丢失后的三 OID 核验均取得真实 Docker 证据。175 项定向与共享合同测试通过，独立复查 11 个测试组件无资源或凭据残留。已清理 Run 的 `RUN_READY` 只表示历史启动核验，在线状态以独立资源查询为准。等待负责人复审。[WS-01 复验证据](workstreams/WS-01-INFRASTRUCTURE.md#ws01-final-08-r1-技术审查阻断项修复)

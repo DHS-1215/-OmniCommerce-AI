@@ -213,3 +213,21 @@ OpenSearch 定向自动化 7 项通过，日志为 `ws01-final-07-r1-tests.log`�
 最终按五个父 Run 的精确身份独立复查 25 个组件。Docker 服务容器、辅助容器、网络、卷、引导材料和 Case 凭据残留均为零。脱敏的持久化配置快照与 Case 回执用于审计。所有 Docker 操作均限定在新建测试项目，组件仍使用内部网络和已核验的挂载，无宿主端口。证据见 `ws01-final-08-independent-cleanup.log`。
 
 **状态为 `PENDING_ACCEPTANCE`。** FINAL-08 的五服务集成与清理证据已齐备，提交负责人审查。
+
+## WS01-FINAL-08-R1 技术审查阻断项修复
+
+基线为 `79aa8f7`。父 Run 的准备过程可用 `prepare --service all --authorize-local-postgres --run <父 Run ID>` 续做。已登记的子 Manifest 保留，重入对照 Engine、封存配置及资源清单。子 Run 在提交 Docker 创建前记录创建意图和引导文件身份。子资源已创建时，恢复核对 Engine、Compose 归属、容器运行配置、内部网络、卷和只读挂载，补写回执。已完整验证的 `CREATED` 可继续进入启动。五类子 Run 的 `STARTING` 由原资源身份恢复，OpenSearch 继续使用原安全配置导入的验证边界。
+
+新父子 Run 使用进程退出时自动释放的 Windows 句柄锁。早期格式留下的无所有者证明锁继续保留。已提交创建请求但资源集合缺失或不完整时，保留意图并拒绝再次派发，避免与可能仍在执行的 Docker 请求冲突。
+
+旧 PostgreSQL 宿主入口和旧凭据 CLI 检查子 Manifest 的 `parent_run`。独立 PostgreSQL Run `ws01st0b437b7afe8bb727cb8cf95d` 通过旧初始化、Provision、Cleanup，清理回执保留对应的三个 OID。日志为 `ws01-final-08-r1-standalone-retry.log`。
+
+PostgreSQL 核验回执须完整提供集群、Case、代次和三个 OID。验证分支以当前数据库及角色查询重新核验 OID，随后恢复父回执所需的完整身份字段。父协调器拒绝缺项、OID 漂移和集群漂移。175 项定向测试与 V3 共享合同回归通过，日志为 `ws01-final-08-r1-regression.log`。
+
+真实 Docker 父 Run `ws01stc8017d05d1e49a481a36ee2b` 通过父准备中断、子创建中断，以及 PostgreSQL、Redis、Qdrant、OpenSearch、MinIO 各自的启动中断。每个断点都终止独立的宿主进程，持锁时并发请求被拒绝，之后以同一身份恢复。重复创建与启动复核通过。旧宿主入口对同一父组件的 Provision 和 Cleanup 均返回 `USE_PARENT_RUN`。
+
+在同一 Run 的 PostgreSQL 子 Case 已写 `READY`、父 Run 尚未登记换代回执时终止宿主 PID 39400。新进程恢复了子代次，返回数据库、Owner、Runtime OID 分别为 16406、16404、16405，集群标识为 `7717668471883423778:16384`。新密码读写成功，旧密码被拒绝，随后通过正式入口完成清理与重复恢复。日志为 `ws01-final-08-r1-grouped-retry.log`。首次试验遇到 Docker 返回的挂载源格式不符合原门禁，容器未启动，核验归属后回收，见 `ws01-final-08-r1-grouped.log` 和 `ws01-final-08-r1-first-cleanup.log`。
+
+按三次测试 Run 的精确身份独立查询 11 个组件，容器、辅助容器、网络、卷、引导材料和 Case 凭据残留均为零，见 `ws01-final-08-r1-cleanup.log`。父 Run Manifest 的 `RUN_READY` 表示已完成的历史启动核验。是否仍在线由实际资源查询判定，回收证据以 Case `CLEANED` 和独立资源查询为准。
+
+三项 P1 均已取得对应真实 Docker 证据。WS-01 重新提交 `PENDING_ACCEPTANCE`，等待负责人复审。

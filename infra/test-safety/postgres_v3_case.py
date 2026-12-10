@@ -14,6 +14,15 @@ from postgres_local_intent import Intent
 from v3_case import publish, read
 
 
+OID_FIELDS = ('database_oid', 'owner_oid', 'runtime_oid')
+
+
+def receipt_oids(receipt):
+    gate.require(isinstance(receipt, dict) and all(type(receipt.get(key)) is int and receipt[key] > 0
+                                                  for key in OID_FIELDS), 'POSTGRES_RECEIPT_OIDS_MISSING')
+    return {key: receipt[key] for key in OID_FIELDS}
+
+
 def admin_query(backend, cid, sql):
     return backend.call('exec', cid, 'sh', '-ec',
                         'export PGPASSWORD="$(cat /run/ws01/postgres/bootstrap.password)"; '
@@ -112,6 +121,7 @@ def execute_postgres(store, backend, manifest, name, action, peer, verify):
                            f"OR usename IN ('{case.owner}','{case.runtime}'))")
         gate.require(gone == 't', 'POSTGRES_CASE_RESOURCES_REAPPEARED')
         remove_credentials()
+        receipt_oids(row['receipt'])
         return dict(row['receipt'], service='postgres', generation=row['generation'], **fixed)
     if action in ('provision', 'rotate') and not os.path.lexists(generation):
         gate.require(row['state'] in ('PROVISIONING', 'ROTATING'), 'POSTGRES_CREDENTIAL_MISSING')
@@ -131,13 +141,27 @@ def execute_postgres(store, backend, manifest, name, action, peer, verify):
             retired = old / 'password'
         expected_oids = None
         if action == 'verify':
-            expected_oids = tuple(row['receipt'][field] for field in ('database_oid', 'runtime_oid'))
+            bound = receipt_oids(row['receipt'])
+            expected_oids = (bound['database_oid'], bound['runtime_oid'])
             if not pending:
                 save(verify_peer=peer)
         result = json.loads(execute(run, name, action, '', credential, system, int(oid),
                                     PROVISIONER_IMAGE, recover=pending is not None, peer=peer, retired=retired,
                                     expected_oids=expected_oids,
                                     checked=(case, generation / 'password', backend, verify)))
+        if action == 'verify':
+            observed = admin_query(
+                backend, resources['container_id'],
+                f"SELECT d.oid, d.datdba, r.oid FROM pg_database d JOIN pg_roles o ON o.oid = d.datdba "
+                f"CROSS JOIN pg_roles r WHERE d.datname='{case.db}' AND o.rolname='{case.owner}' "
+                f"AND r.rolname='{case.runtime}'")
+            gate.require(observed == '|'.join(str(bound[key]) for key in OID_FIELDS),
+                         'POSTGRES_RECEIPT_IDENTITY_CHANGED')
+            result.update(bound)
+        else:
+            found = receipt_oids(result)
+            if row['receipt'] is not None:
+                gate.require(found == receipt_oids(row['receipt']), 'POSTGRES_RECEIPT_IDENTITY_CHANGED')
     if action != 'verify':
         save(state={'provision': 'READY', 'rotate': 'READY', 'revoke': 'REVOKED',
                     'cleanup': 'CLEANED'}[action], receipt=result)

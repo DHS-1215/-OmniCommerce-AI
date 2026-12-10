@@ -28,7 +28,8 @@ class MultiRunTests(unittest.TestCase):
             if service == 'qdrant' and operation == 'provision' and service not in ready:
                 ready.add(service)
                 raise multi.gate.Refused('PROVIDER_RESPONSE_LOST')
-            return dict(state='READY', generation=service)
+            return dict(state='READY', generation=service, cluster='1:2',
+                        database_oid=3, owner_oid=4, runtime_oid=5)
 
         with patch.object(multi, 'invoke_provider', side_effect=invoke):
             with self.assertRaisesRegex(multi.gate.Refused, 'PROVIDER_RESPONSE_LOST'):
@@ -53,3 +54,12 @@ class MultiRunTests(unittest.TestCase):
             with self.assertRaisesRegex(multi.gate.Refused, 'MULTI_CASE_PROVIDER_STATE_CHANGED'):
                 self.transition('recover')
         self.assertEqual(self.row, prior)
+
+    def test_postgres_recovery_rejects_incomplete_identity_receipt(self):
+        result = dict(state='VERIFIED', run=self.row['components']['postgres'], service='postgres',
+                      case='a', cluster='1:2', generation='b' * 32, database_oid=3, runtime_oid=5)
+        with patch.object(multi, 'execute', return_value=result):
+            with self.assertRaisesRegex(multi.gate.Refused, 'POSTGRES_RECEIPT_OIDS_MISSING'):
+                multi.invoke_provider(self.row, 'desktop-linux', 'postgres', 'a', 'recover')
+            result['owner_oid'] = 4
+            self.assertEqual(multi.invoke_provider(self.row, 'desktop-linux', 'postgres', 'a', 'recover'), result)

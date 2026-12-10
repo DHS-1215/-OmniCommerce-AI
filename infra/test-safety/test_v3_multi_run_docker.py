@@ -161,7 +161,8 @@ def interrupted(run, case, operation, service, concurrent):
         try:
             gate.require(ready.wait(170) and lines[0].startswith('CHECKPOINT '), 'MULTI_CASE_FAULT_NOT_REACHED')
             row = lifecycle.ManifestStore().read(run)['cases'][case]['pending']
-            gate.require(row['inflight'] == service and row['done'], 'MULTI_CASE_FAULT_JOURNAL_MISMATCH')
+            gate.require(row['inflight'] == service and set(row['done']) == set(SERVICES[:SERVICES.index(service)]),
+                         'MULTI_CASE_FAULT_JOURNAL_MISMATCH')
             for other, action in concurrent:
                 gate.require('RUN_LOCKED_OR_INTERRUPTED' in cli(run, other, action, allowed=False),
                              'MULTI_CASE_CONCURRENCY_NOT_BLOCKED')

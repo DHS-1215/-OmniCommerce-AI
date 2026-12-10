@@ -92,6 +92,9 @@ def main():
     try:
         gate.require(len(sys.argv) == 3, 'CASE_ARGUMENT_INVALID')
         case = Case(sys.argv[1], sys.argv[2])
+        import lifecycle
+        manifest = lifecycle.ManifestStore().read(case.run)
+        gate.require('parent_run' not in manifest, 'USE_PARENT_RUN')
         root = gate.ROOT / '.ws01-secrets' / case.run / 'cases' / case.case_id
         volume, file_id = create(root, case.run, case.case_id)
         print(json.dumps({'run': case.run, 'case': case.case_id, 'volume': volume, 'file_id': file_id}))

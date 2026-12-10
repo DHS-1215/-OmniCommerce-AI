@@ -36,6 +36,7 @@ def verified_run(run, case_id, manifest_sha256, credential_identity, *, store=No
         gate.require(hmac.compare_digest(hashlib.sha256(manifest_bytes).hexdigest(), manifest_sha256),
                      'MANIFEST_DIGEST_CHANGED')
         manifest = store.read(run)
+        gate.require('parent_run' not in manifest, 'USE_PARENT_RUN')
         lifecycle.require_reliable_locked_manifest(manifest, run, 'desktop-linux')
         lifecycle.require_manifest(manifest, run, 'desktop-linux', 'RUN_READY')
         gate.require(manifest['version'] == 3 and manifest['service'] == 'postgres',
