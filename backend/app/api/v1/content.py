@@ -6,7 +6,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.auth_dependencies import CurrentUser, ensure_tenant_allowed, require_roles
+from app.core.auth_dependencies import CurrentUser, ensure_tenant_allowed, require_roles, require_current_user
 from app.db.session import get_db_session
 from app.schemas.content import (
     CampaignContentGenerateRequest,
@@ -74,7 +74,9 @@ async def generate_product_title(
         payload: ProductContentGenerateRequest,
         request: Request,
         db: AsyncSession = Depends(get_db_session),
+        current_user: CurrentUser = Depends(require_current_user),
 ):
+    ensure_tenant_allowed(payload.tenant_id, current_user)
     result = await get_content_generation_service().generate_product_title(
         db,
         request=payload,
@@ -88,7 +90,9 @@ async def generate_product_selling_points(
         payload: ProductContentGenerateRequest,
         request: Request,
         db: AsyncSession = Depends(get_db_session),
+        current_user: CurrentUser = Depends(require_current_user),
 ):
+    ensure_tenant_allowed(payload.tenant_id, current_user)
     result = await get_content_generation_service().generate_product_selling_points(
         db,
         request=payload,
@@ -102,7 +106,9 @@ async def generate_product_detail(
         payload: ProductContentGenerateRequest,
         request: Request,
         db: AsyncSession = Depends(get_db_session),
+        current_user: CurrentUser = Depends(require_current_user),
 ):
+    ensure_tenant_allowed(payload.tenant_id, current_user)
     result = await get_content_generation_service().generate_product_detail(
         db,
         request=payload,
@@ -116,7 +122,9 @@ async def generate_campaign_copy(
         payload: CampaignContentGenerateRequest,
         request: Request,
         db: AsyncSession = Depends(get_db_session),
+        current_user: CurrentUser = Depends(require_current_user),
 ):
+    ensure_tenant_allowed(payload.tenant_id, current_user)
     result = await get_content_generation_service().generate_campaign_copy(
         db,
         request=payload,
@@ -129,7 +137,9 @@ async def generate_campaign_copy(
 async def review_content(
         payload: ContentReviewRequest,
         request: Request,
+        current_user: CurrentUser = Depends(require_current_user),
 ):
+    ensure_tenant_allowed(payload.tenant_id, current_user)
     rule_check = get_content_review_service().run_rule_check(
         content=payload.content,
         brand=payload.brand,
@@ -150,7 +160,9 @@ async def get_content_asset(
         tenant_id: UUID,
         request: Request,
         db: AsyncSession = Depends(get_db_session),
+        current_user: CurrentUser = Depends(require_current_user),
 ):
+    ensure_tenant_allowed(tenant_id, current_user)
     asset = await get_content_generation_service().get_asset(
         db,
         tenant_id=tenant_id,
@@ -165,7 +177,9 @@ async def list_content_versions(
         tenant_id: UUID,
         request: Request,
         db: AsyncSession = Depends(get_db_session),
+        current_user: CurrentUser = Depends(require_current_user),
 ):
+    ensure_tenant_allowed(tenant_id, current_user)
     items = await get_content_generation_service().list_versions(
         db,
         tenant_id=tenant_id,

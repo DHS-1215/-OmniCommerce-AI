@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, File, Form, Query, Request, UploadFile
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.v1.helpers import get_request_id, to_response_data
-from app.core.auth_dependencies import CurrentUser, ensure_tenant_allowed, require_roles
+from app.core.auth_dependencies import CurrentUser, ensure_tenant_allowed, require_roles, require_current_user
 from app.core.response import ApiResponse, success_response
 from app.db.session import get_db_session
 from app.schemas.knowledge import KnowledgeAskRequest, KnowledgeSearchRequest
@@ -87,11 +87,13 @@ async def list_knowledge_documents(
         status: str | None = Query(default=None, description="文档状态"),
         keyword: str | None = Query(default=None, description="文档标题关键词"),
         db: AsyncSession = Depends(get_db_session),
+        current_user: CurrentUser = Depends(require_current_user),
 ) -> ApiResponse:
     """
     查询知识库文档列表。
     """
 
+    tenant_id = ensure_tenant_allowed(tenant_id, current_user)
     data = await knowledge_service.list_documents(
         db,
         tenant_id=tenant_id,
@@ -117,6 +119,7 @@ async def search_knowledge(
         payload: KnowledgeSearchRequest,
         user_id: UUID | None = Query(default=None, description="用户 ID，认证模块完成前显式传入"),
         db: AsyncSession = Depends(get_db_session),
+        current_user: CurrentUser = Depends(require_current_user),
 ) -> ApiResponse:
     """
     知识库混合检索。
@@ -128,6 +131,8 @@ async def search_knowledge(
     - NoopReranker 占位排序
     """
 
+    ensure_tenant_allowed(payload.tenant_id, current_user)
+    user_id = current_user.user_id
     data = await knowledge_service.search(
         db,
         tenant_id=payload.tenant_id,
@@ -153,6 +158,7 @@ async def ask_knowledge(
         payload: KnowledgeAskRequest,
         user_id: UUID | None = Query(default=None, description="用户 ID，认证模块完成前显式传入"),
         db: AsyncSession = Depends(get_db_session),
+        current_user: CurrentUser = Depends(require_current_user),
 ) -> ApiResponse:
     """
     知识库 RAG 问答。
@@ -161,6 +167,8 @@ async def ask_knowledge(
     问题 -> 混合检索 -> NoopReranker -> 上下文组装 -> PromptService -> ModelGateway -> 引用溯源。
     """
 
+    ensure_tenant_allowed(payload.tenant_id, current_user)
+    user_id = current_user.user_id
     data = await knowledge_service.ask(
         db,
         tenant_id=payload.tenant_id,

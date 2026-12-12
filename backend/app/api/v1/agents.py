@@ -15,6 +15,7 @@ from app.agents.customer_service.service import CustomerServiceAgentService
 from app.agents.operation_copilot.service import OperationCopilotAgentService
 from app.agents.shopping_guide.service import ShoppingGuideAgentService
 from app.core.response import success_response
+from app.core.auth_dependencies import CurrentUser, ensure_tenant_allowed, require_current_user
 from app.db.session import get_db_session
 from app.schemas.agent import CustomerServiceChatRequest
 from app.schemas.operation_copilot import OperationCopilotChatRequest
@@ -28,11 +29,15 @@ async def customer_service_chat(
         payload: CustomerServiceChatRequest,
         request: Request,
         db: AsyncSession = Depends(get_db_session),
+        current_user: CurrentUser = Depends(require_current_user),
 ):
     """智能客服 Agent 对话接口。"""
 
+    ensure_tenant_allowed(payload.tenant_id, current_user)
+
     request_id = getattr(request.state, "request_id", None)
 
+    payload = payload.model_copy(update={"user_id": current_user.user_id})
     service = CustomerServiceAgentService(db)
     result = await service.chat(
         request=payload,
@@ -47,8 +52,11 @@ async def shopping_guide_chat(
         payload: ShoppingGuideChatRequest,
         request: Request,
         db: AsyncSession = Depends(get_db_session),
+        current_user: CurrentUser = Depends(require_current_user),
 ):
     """智能导购 Agent 对话接口。"""
+
+    ensure_tenant_allowed(payload.tenant_id, current_user)
 
     request_id = getattr(request.state, "request_id", None)
 
@@ -66,8 +74,11 @@ async def operation_copilot_chat(
         payload: OperationCopilotChatRequest,
         request: Request,
         db: AsyncSession = Depends(get_db_session),
+        current_user: CurrentUser = Depends(require_current_user),
 ):
     """运营 Copilot / BI Agent 对话接口。"""
+
+    ensure_tenant_allowed(payload.tenant_id, current_user)
 
     request_id = getattr(request.state, "request_id", None)
 

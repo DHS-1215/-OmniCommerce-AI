@@ -39,7 +39,7 @@ from app.schemas.prompt import (
     PromptVersionUpdate,
 )
 from app.services.prompt_service import PromptService
-from app.core.auth_dependencies import CurrentUser, ensure_tenant_allowed, require_roles
+from app.core.auth_dependencies import CurrentUser, ensure_tenant_allowed, require_roles, require_current_user
 
 router = APIRouter()
 
@@ -63,11 +63,13 @@ async def list_prompt_templates(
             description="关键词，匹配 template_key / name / scene",
         ),
         db: AsyncSession = Depends(get_db_session),
+        current_user: CurrentUser = Depends(require_current_user),
 ):
     """
     分页查询 Prompt 模板。
     """
 
+    ensure_tenant_allowed(tenant_id, current_user)
     service = PromptService()
     result = await service.list_templates(
         db,
@@ -117,6 +119,7 @@ async def render_prompt(
         payload: PromptRenderRequest,
         request: Request,
         db: AsyncSession = Depends(get_db_session),
+        current_user: CurrentUser = Depends(require_current_user),
 ):
     """
     渲染 Prompt。
@@ -128,6 +131,7 @@ async def render_prompt(
     - scene + 指定版本。
     """
 
+    ensure_tenant_allowed(payload.tenant_id, current_user)
     service = PromptService()
     result = await service.render_prompt(
         db,
@@ -146,11 +150,13 @@ async def get_active_prompt_by_template_key(
         request: Request,
         tenant_id: UUID = Query(..., description="租户 ID"),
         db: AsyncSession = Depends(get_db_session),
+        current_user: CurrentUser = Depends(require_current_user),
 ):
     """
     根据 template_key 获取当前启用 Prompt 版本。
     """
 
+    ensure_tenant_allowed(tenant_id, current_user)
     service = PromptService()
     result = await service.get_active_version_by_template_key(
         db,
@@ -170,11 +176,13 @@ async def get_active_prompt_by_scene(
         request: Request,
         tenant_id: UUID = Query(..., description="租户 ID"),
         db: AsyncSession = Depends(get_db_session),
+        current_user: CurrentUser = Depends(require_current_user),
 ):
     """
     根据 scene 获取当前启用 Prompt 版本。
     """
 
+    ensure_tenant_allowed(tenant_id, current_user)
     service = PromptService()
     result = await service.get_active_version_by_scene(
         db,
@@ -196,37 +204,11 @@ async def activate_prompt_version(
         db: AsyncSession = Depends(get_db_session),
         current_user: CurrentUser | None = Depends(require_roles("admin")),
 ):
-    """
-    查询 Prompt 版本详情。
-    """
+    """启用指定租户的 Prompt 版本。"""
     tenant_id = ensure_tenant_allowed(
         provided_tenant_id=tenant_id,
         current_user=current_user,
     )
-
-    service = PromptService()
-    result = await service.get_version_detail(
-        db,
-        tenant_id=tenant_id,
-        version_id=version_id,
-    )
-
-    return success_response(
-        data=to_response_data(result),
-        request_id=get_request_id(request),
-    )
-
-
-@router.post("/versions/{version_id}/activate")
-async def activate_prompt_version(
-        version_id: UUID,
-        request: Request,
-        tenant_id: UUID = Query(..., description="租户 ID"),
-        db: AsyncSession = Depends(get_db_session),
-):
-    """
-    启用 Prompt 版本。
-    """
 
     service = PromptService()
     result = await service.activate_version(
@@ -253,6 +235,7 @@ async def deactivate_prompt_version(
     停用 Prompt 版本。
     """
 
+    tenant_id = ensure_tenant_allowed(tenant_id, current_user)
     service = PromptService()
     result = await service.deactivate_version(
         db,
@@ -272,11 +255,13 @@ async def get_prompt_template_detail(
         request: Request,
         tenant_id: UUID = Query(..., description="租户 ID"),
         db: AsyncSession = Depends(get_db_session),
+        current_user: CurrentUser = Depends(require_current_user),
 ):
     """
     查询 Prompt 模板详情，包含版本列表。
     """
 
+    ensure_tenant_allowed(tenant_id, current_user)
     service = PromptService()
     result = await service.get_template_detail(
         db,
@@ -394,11 +379,13 @@ async def list_prompt_versions(
             description="版本状态",
         ),
         db: AsyncSession = Depends(get_db_session),
+        current_user: CurrentUser = Depends(require_current_user),
 ):
     """
     分页查询某个模板下的 Prompt 版本。
     """
 
+    ensure_tenant_allowed(tenant_id, current_user)
     service = PromptService()
     result = await service.list_versions(
         db,

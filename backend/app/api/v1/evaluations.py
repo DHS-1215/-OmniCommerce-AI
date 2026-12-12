@@ -12,7 +12,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Query, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.auth_dependencies import CurrentUser, ensure_tenant_allowed, require_roles
+from app.core.auth_dependencies import CurrentUser, ensure_tenant_allowed, require_roles, require_current_user
 from app.core.response import success_response
 from app.db.session import get_db_session
 from app.schemas.evaluation import (
@@ -33,9 +33,11 @@ async def create_evaluation_case(
         payload: EvaluationCaseCreate,
         request: Request,
         db: AsyncSession = Depends(get_db_session),
+        current_user: CurrentUser = Depends(require_roles("admin")),
 ):
     """创建评测用例。"""
 
+    ensure_tenant_allowed(payload.tenant_id, current_user)
     service = EvaluationService()
     result = await service.create_case(
         db,
@@ -57,9 +59,11 @@ async def list_evaluation_cases(
         status_filter: str | None = Query(default=None, alias="status"),
         keyword: str | None = Query(default=None),
         db: AsyncSession = Depends(get_db_session),
+        current_user: CurrentUser = Depends(require_current_user),
 ):
     """查询评测用例列表。"""
 
+    ensure_tenant_allowed(tenant_id, current_user)
     service = EvaluationService()
     result = await service.list_cases(
         db,
@@ -82,9 +86,11 @@ async def get_evaluation_case(
         request: Request,
         tenant_id: UUID = Query(..., description="租户 ID"),
         db: AsyncSession = Depends(get_db_session),
+        current_user: CurrentUser = Depends(require_current_user),
 ):
     """查询评测用例详情。"""
 
+    ensure_tenant_allowed(tenant_id, current_user)
     service = EvaluationService()
     result = await service.get_case(
         db,
@@ -103,9 +109,11 @@ async def update_evaluation_case(
         payload: EvaluationCaseUpdate,
         request: Request,
         db: AsyncSession = Depends(get_db_session),
+        current_user: CurrentUser = Depends(require_roles("admin")),
 ):
     """更新评测用例。"""
 
+    ensure_tenant_allowed(payload.tenant_id, current_user)
     service = EvaluationService()
     result = await service.update_case(
         db,
@@ -124,9 +132,11 @@ async def archive_evaluation_case(
         request: Request,
         tenant_id: UUID = Query(..., description="租户 ID"),
         db: AsyncSession = Depends(get_db_session),
+        current_user: CurrentUser = Depends(require_roles("admin")),
 ):
     """归档评测用例。"""
 
+    ensure_tenant_allowed(tenant_id, current_user)
     service = EvaluationService()
     result = await service.archive_case(
         db,
@@ -207,9 +217,11 @@ async def list_evaluation_results(
         case_id: UUID | None = Query(default=None),
         status_filter: str | None = Query(default=None, alias="status"),
         db: AsyncSession = Depends(get_db_session),
+        current_user: CurrentUser = Depends(require_current_user),
 ):
     """查询评测结果列表。"""
 
+    ensure_tenant_allowed(tenant_id, current_user)
     service = EvaluationService()
     result = await service.list_results(
         db,
@@ -235,9 +247,11 @@ async def get_evaluation_report(
         run_no: str | None = Query(default=None),
         target_type: str | None = Query(default=None),
         db: AsyncSession = Depends(get_db_session),
+        current_user: CurrentUser = Depends(require_current_user),
 ):
     """查询评测报告。"""
 
+    ensure_tenant_allowed(tenant_id, current_user)
     service = EvaluationService()
     result = await service.get_report(
         db,
@@ -256,9 +270,11 @@ async def compare_prompt_versions(
         payload: PromptCompareRequest,
         request: Request,
         db: AsyncSession = Depends(get_db_session),
+        current_user: CurrentUser = Depends(require_current_user),
 ):
     """对比 Prompt 版本评测结果。"""
 
+    ensure_tenant_allowed(payload.tenant_id, current_user)
     service = EvaluationService()
     result = await service.compare_prompt_versions(
         db,
@@ -275,9 +291,11 @@ async def compare_retrieval_strategies(
         payload: RetrievalCompareRequest,
         request: Request,
         db: AsyncSession = Depends(get_db_session),
+        current_user: CurrentUser = Depends(require_current_user),
 ):
     """对比检索策略评测结果。"""
 
+    ensure_tenant_allowed(payload.tenant_id, current_user)
     service = EvaluationService()
     result = await service.compare_retrieval_strategies(
         db,

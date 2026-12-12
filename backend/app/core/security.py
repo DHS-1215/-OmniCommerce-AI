@@ -14,6 +14,7 @@ import base64
 import hashlib
 import hmac
 import json
+import math
 import secrets
 import time
 from datetime import timedelta
@@ -162,9 +163,10 @@ def decode_access_token(token: str) -> dict[str, Any]:
         hashlib.sha256,
     ).digest()
 
-    actual_signature = _base64url_decode(signature_segment)
+    if not signature_segment.isascii():
+        raise ValueError("Invalid token signature encoding")
 
-    if not hmac.compare_digest(actual_signature, expected_signature):
+    if not hmac.compare_digest(signature_segment, _base64url_encode(expected_signature)):
         raise ValueError("Invalid token signature")
 
     try:
@@ -173,6 +175,8 @@ def decode_access_token(token: str) -> dict[str, Any]:
     except Exception as exc:
         raise ValueError("Invalid token payload") from exc
 
+    if not isinstance(header, dict) or not isinstance(payload, dict):
+        raise ValueError("Invalid token payload")
     if header.get("alg") != "HS256":
         raise ValueError("Unsupported token algorithm")
 
@@ -180,7 +184,9 @@ def decode_access_token(token: str) -> dict[str, Any]:
     if exp is None:
         raise ValueError("Token missing exp")
 
-    if int(exp) < int(time.time()):
+    if not isinstance(exp, (int, float)) or isinstance(exp, bool) or (isinstance(exp, float) and not math.isfinite(exp)):
+        raise ValueError("Invalid token expiration")
+    if exp <= time.time():
         raise ValueError("Token expired")
 
     return payload

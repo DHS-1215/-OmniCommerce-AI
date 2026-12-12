@@ -13,6 +13,7 @@ from fastapi import APIRouter, Depends, Path, Query, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.v1.helpers import get_request_id, to_response_data
+from app.core.auth_dependencies import CurrentUser, ensure_tenant_allowed, require_current_user, require_roles
 from app.core.response import ApiResponse, success_response
 from app.db.session import get_db_session
 from app.services.product_service import ProductService
@@ -36,6 +37,7 @@ async def list_products(
         brand: str | None = Query(default=None, description="品牌"),
         category: str | None = Query(default=None, description="类目"),
         db: AsyncSession = Depends(get_db_session),
+        current_user: CurrentUser = Depends(require_current_user),
 ) -> ApiResponse:
     """
     用户侧商品列表。
@@ -43,6 +45,7 @@ async def list_products(
     默认只返回 active 商品。
     """
 
+    ensure_tenant_allowed(tenant_id, current_user)
     data = await product_service.list_products(
         db,
         tenant_id=tenant_id,
@@ -73,6 +76,7 @@ async def list_products_for_admin(
         brand: str | None = Query(default=None, description="品牌"),
         category: str | None = Query(default=None, description="类目"),
         db: AsyncSession = Depends(get_db_session),
+        current_user: CurrentUser = Depends(require_roles("admin")),
 ) -> ApiResponse:
     """
     后台商品列表。
@@ -81,6 +85,7 @@ async def list_products_for_admin(
     不传 status 时返回所有未软删除商品。
     """
 
+    ensure_tenant_allowed(tenant_id, current_user)
     data = await product_service.list_products_for_admin(
         db,
         tenant_id=tenant_id,
@@ -107,6 +112,7 @@ async def get_product_detail_for_admin(
         product_no: str = Path(..., description="商品业务编号"),
         tenant_id: UUID = Query(..., description="租户 ID"),
         db: AsyncSession = Depends(get_db_session),
+        current_user: CurrentUser = Depends(require_roles("admin")),
 ) -> ApiResponse:
     """
     后台商品详情。
@@ -114,6 +120,7 @@ async def get_product_detail_for_admin(
     可查询 inactive / draft 商品，并返回后台 SKU 信息。
     """
 
+    ensure_tenant_allowed(tenant_id, current_user)
     data = await product_service.get_product_detail_for_admin(
         db,
         tenant_id=tenant_id,
@@ -135,6 +142,7 @@ async def get_sku_detail(
         sku_no: str = Path(..., description="SKU 业务编号"),
         tenant_id: UUID = Query(..., description="租户 ID"),
         db: AsyncSession = Depends(get_db_session),
+        current_user: CurrentUser = Depends(require_current_user),
 ) -> ApiResponse:
     """
     查询 SKU 详情。
@@ -142,6 +150,7 @@ async def get_sku_detail(
     默认只返回 active SKU。
     """
 
+    ensure_tenant_allowed(tenant_id, current_user)
     data = await product_service.get_sku_detail(
         db,
         tenant_id=tenant_id,
@@ -163,11 +172,13 @@ async def list_product_skus(
         product_no: str = Path(..., description="商品业务编号"),
         tenant_id: UUID = Query(..., description="租户 ID"),
         db: AsyncSession = Depends(get_db_session),
+        current_user: CurrentUser = Depends(require_current_user),
 ) -> ApiResponse:
     """
     查询商品下的可售 SKU 列表。
     """
 
+    ensure_tenant_allowed(tenant_id, current_user)
     data = await product_service.list_product_skus(
         db,
         tenant_id=tenant_id,
@@ -191,6 +202,7 @@ async def list_product_reviews(
         page: int = Query(default=1, ge=1, description="页码"),
         page_size: int = Query(default=20, ge=1, le=100, description="每页数量"),
         db: AsyncSession = Depends(get_db_session),
+        current_user: CurrentUser = Depends(require_current_user),
 ) -> ApiResponse:
     """
     查询商品可见评价。
@@ -198,6 +210,7 @@ async def list_product_reviews(
     默认只返回 visible 评价。
     """
 
+    ensure_tenant_allowed(tenant_id, current_user)
     data = await product_service.list_product_reviews(
         db,
         tenant_id=tenant_id,
@@ -221,6 +234,7 @@ async def get_product_detail(
         product_no: str = Path(..., description="商品业务编号"),
         tenant_id: UUID = Query(..., description="租户 ID"),
         db: AsyncSession = Depends(get_db_session),
+        current_user: CurrentUser = Depends(require_current_user),
 ) -> ApiResponse:
     """
     用户侧商品详情。
@@ -228,6 +242,7 @@ async def get_product_detail(
     默认只返回 active 商品和 active SKU。
     """
 
+    ensure_tenant_allowed(tenant_id, current_user)
     data = await product_service.get_product_detail(
         db,
         tenant_id=tenant_id,

@@ -5,7 +5,8 @@ IDE       :PyCharm
 作者      :董宏升
 """
 # 每次解决问题，我都在成长，不要着急，不要气馁！
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
+from app.core.auth_dependencies import require_current_user
 
 from app.api.v1.aftersales import router as aftersales_router
 from app.api.v1.health import router as health_router
@@ -31,64 +32,68 @@ api_v1_router.include_router(
     tags=["auth"],
 )
 
-api_v1_router.include_router(
+business_router = APIRouter(dependencies=[Depends(require_current_user)])
+
+business_router.include_router(
     users_router,
     prefix="/users",
     tags=["users"],
 )
-api_v1_router.include_router(
+business_router.include_router(
     products_router,
     prefix="/products",
     tags=["products"],
 )
-api_v1_router.include_router(
+business_router.include_router(
     orders_router,
     prefix="/orders",
     tags=["orders"],
 )
-api_v1_router.include_router(
+business_router.include_router(
     aftersales_router,
     prefix="/aftersales",
     tags=["aftersales"],
 )
-api_v1_router.include_router(
+business_router.include_router(
     tickets_router,
     prefix="/tickets",
     tags=["tickets"],
 )
 
-api_v1_router.include_router(
+business_router.include_router(
     prompts_router,
     prefix="/prompts",
     tags=["prompts"],
 )
 
-api_v1_router.include_router(
+business_router.include_router(
     llm_router,
     prefix="/llm",
     tags=["llm"],
 )
 
-api_v1_router.include_router(
+business_router.include_router(
     knowledge_router,
     prefix="/knowledge",
     tags=["knowledge"],
 )
 
-api_v1_router.include_router(
+business_router.include_router(
     agents_router,
     prefix="/agents",
     tags=["agents"],
 )
 
-api_v1_router.include_router(
+business_router.include_router(
     content_router,
     prefix="/content",
     tags=["content"],
 )
 
-api_v1_router.include_router(
+business_router.include_router(
     evaluations_router,
     prefix="/evaluations",
     tags=["evaluations"],
 )
+
+api_v1_router.include_router(business_router)

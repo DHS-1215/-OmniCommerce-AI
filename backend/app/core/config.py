@@ -8,7 +8,7 @@ IDE       :PyCharm
 from functools import lru_cache
 from typing import Literal
 
-from pydantic import Field
+from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -25,10 +25,11 @@ class Settings(BaseSettings):
         env_file_encoding="utf-8",
         case_sensitive=False,
         extra="ignore",
+        hide_input_in_errors=True,
     )
 
     app_name: str = Field(default="omni-commerce-ai", alias="APP_NAME")
-    app_env: Literal["dev", "test", "prod"] = Field(default="dev", alias="APP_ENV")
+    app_env: Literal["dev", "test", "staging", "prod"] = Field(default="dev", alias="APP_ENV")
     app_debug: bool = Field(default=True, alias="APP_DEBUG")
 
     database_url: str = Field(
@@ -40,9 +41,9 @@ class Settings(BaseSettings):
         alias="REDIS_URL",
     )
 
-    auth_enabled: bool = Field(default=False, alias="AUTH_ENABLED")
+    auth_enabled: bool = Field(default=True, alias="AUTH_ENABLED")
 
-    jwt_secret_key: str = Field(default="change_me", alias="JWT_SECRET_KEY")
+    jwt_secret_key: str = Field(default="", repr=False, alias="JWT_SECRET_KEY")
     jwt_algorithm: str = Field(default="HS256", alias="JWT_ALGORITHM")
     jwt_expire_minutes: int = Field(default=1440, alias="JWT_EXPIRE_MINUTES")
 
@@ -131,6 +132,16 @@ class Settings(BaseSettings):
     minio_secure: bool = False
 
     ocr_provider: str = "mock"
+
+    @model_validator(mode="after")
+    def validate_auth_security(self) -> "Settings":
+        if self.app_env in {"prod", "staging"} and not self.auth_enabled:
+            raise ValueError("Authentication cannot be disabled in prod or staging")
+        # Login and protected endpoints use JWT even in local compatibility mode.
+        secret = self.jwt_secret_key.strip().lower()
+        if not secret or secret.startswith("change_me"):
+            raise ValueError("JWT_SECRET_KEY must be set to a non-placeholder secret")
+        return self
 
 
 @lru_cache

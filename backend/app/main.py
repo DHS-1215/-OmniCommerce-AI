@@ -16,7 +16,8 @@ FastAPI 应用入口。
 
 import logging
 
-from fastapi import FastAPI, Request
+from fastapi import Depends, FastAPI, Request
+from app.core.auth_dependencies import require_current_user
 from fastapi.exceptions import RequestValidationError
 
 from app.api.v1.router import api_v1_router
@@ -40,6 +41,7 @@ app = FastAPI(
     title=settings.app_name,
     version="0.1.0",
     debug=False,
+    openapi_url=None,
 )
 
 app.add_middleware(RequestContextMiddleware)
@@ -51,7 +53,7 @@ app.add_exception_handler(Exception, unhandled_exception_handler)
 app.include_router(api_v1_router, prefix="/api/v1")
 
 
-@app.get("/")
+@app.get("/", dependencies=[Depends(require_current_user)])
 async def root(request: Request):
     logger.info(
         "Root endpoint called",

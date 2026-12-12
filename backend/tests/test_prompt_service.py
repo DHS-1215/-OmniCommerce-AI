@@ -24,7 +24,7 @@ TENANT_ID = UUID("00000000-0000-0000-0000-000000000001")
 
 
 @pytest.fixture
-async def dispose_engine_after_test():
+async def dispose_engine_after_test(ws02_case):
     """
     避免 SQLAlchemy async engine 连接池中的 asyncpg 连接跨事件循环复用。
     """

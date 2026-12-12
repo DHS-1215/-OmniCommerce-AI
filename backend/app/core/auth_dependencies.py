@@ -8,10 +8,7 @@ IDE       :PyCharm
 
 认证与 RBAC 依赖。
 
-核心原则：
-- AUTH_ENABLED=false 时，旧接口不因为缺 token 被卡住；
-- AUTH_ENABLED=true 时，关键接口必须校验 token / role / tenant；
-- /auth/me 这种认证接口使用 require_current_user，始终要求 Bearer Token。
+受保护路由使用 require_current_user；角色依赖始终验证身份及角色。
 """
 # 每次解决问题，我都在成长，不要着急，不要气馁！
 from dataclasses import dataclass
@@ -66,10 +63,10 @@ async def _load_user_from_credentials(
     role = claims.get("role")
     user_no = claims.get("user_no")
 
-    if role not in {"admin", "operator", "viewer"}:
+    if not isinstance(role, str) or role not in {"admin", "operator", "viewer"}:
         raise UnauthorizedException("Invalid token")
 
-    if not user_no:
+    if not user_no or claims.get("sub") != str(user_id):
         raise UnauthorizedException("Invalid token")
 
     account = await AuthService(session).get_account_by_id(account_id)
@@ -82,7 +79,8 @@ async def _load_user_from_credentials(
     if account.user_id != user_id or account.tenant_id != tenant_id or account.role != role:
         raise UnauthorizedException("Invalid token")
 
-    if account.user is None or account.user.deleted_at is not None:
+    if (account.user is None or account.user.deleted_at is not None
+            or account.user.user_no != user_no or account.user.tenant_id != account.tenant_id):
         raise UnauthorizedException("Invalid token")
 
     current_user = CurrentUser(
@@ -160,24 +158,14 @@ def require_roles(*roles: str):
     """
     RBAC 角色依赖。
 
-    AUTH_ENABLED=false：
-    - no-op，返回 None，兼容旧接口和旧测试。
-
-    AUTH_ENABLED=true：
-    - 必须有 token；
-    - 当前用户角色必须在 roles 内。
+    必须有 token，且当前用户角色必须在 roles 内。
     """
 
     allowed_roles = set(roles)
 
     async def dependency(
-            current_user: CurrentUser | None = Depends(get_current_user),
-    ) -> CurrentUser | None:
-        settings = get_settings()
-
-        if not settings.auth_enabled:
-            return current_user
-
+            current_user: CurrentUser = Depends(require_current_user),
+    ) -> CurrentUser:
         if current_user is None:
             raise UnauthorizedException("Missing bearer token")
 
@@ -204,7 +192,7 @@ def ensure_tenant_allowed(
 
     settings = get_settings()
 
-    if not settings.auth_enabled:
+    if not settings.auth_enabled and current_user is None:
         if provided_tenant_id is None:
             return None
         return UUID(str(provided_tenant_id))

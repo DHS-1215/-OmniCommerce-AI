@@ -12,7 +12,7 @@ from app.core.auth_dependencies import (
     require_roles,
 )
 from app.core.config import get_settings
-from app.core.exceptions import ForbiddenException
+from app.core.exceptions import ForbiddenException, UnauthorizedException
 
 
 TENANT_ID = UUID("00000000-0000-0000-0000-000000000001")
@@ -41,14 +41,13 @@ def _viewer_user() -> CurrentUser:
     )
 
 
-def test_require_roles_should_noop_when_auth_disabled(monkeypatch):
+def test_require_roles_rejects_anonymous_when_auth_disabled(monkeypatch):
     monkeypatch.setenv("AUTH_ENABLED", "false")
     get_settings.cache_clear()
 
     dependency = require_roles("admin")
-    result = asyncio.run(dependency(current_user=None))
-
-    assert result is None
+    with pytest.raises(UnauthorizedException):
+        asyncio.run(dependency(current_user=None))
 
     get_settings.cache_clear()
 

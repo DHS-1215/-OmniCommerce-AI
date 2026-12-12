@@ -83,7 +83,8 @@ class AuthService:
         if account.status != "active":
             raise ForbiddenException("Account is disabled")
 
-        if account.user is None or account.user.deleted_at is not None:
+        if (account.user is None or account.user.deleted_at is not None
+                or account.user.tenant_id != account.tenant_id):
             raise UnauthorizedException("Invalid username or password")
 
         return account
@@ -166,7 +167,7 @@ class AuthService:
             raise ValueError("status must be one of: active, disabled")
 
         user = await self.session.get(UserProfile, user_id)
-        if user is None or user.deleted_at is not None:
+        if user is None or user.deleted_at is not None or user.tenant_id != tenant_id:
             raise ValueError("user does not exist")
 
         existing_stmt = select(AuthAccount).where(

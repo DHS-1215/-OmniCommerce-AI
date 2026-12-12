@@ -14,6 +14,7 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.response import success_response
+from app.core.auth_dependencies import CurrentUser, ensure_tenant_allowed, require_current_user
 from app.db.session import get_db_session
 from app.llm.gateway import build_model_gateway
 from app.llm.schemas import ChatRequest, EmbeddingRequest
@@ -31,9 +32,11 @@ async def chat(
         payload: ChatRequest,
         request: Request,
         db_session: AsyncSession = Depends(get_db_session),
+        current_user: CurrentUser = Depends(require_current_user),
 ):
+    ensure_tenant_allowed(payload.tenant_id, current_user)
     request_id = get_request_id(request, payload.request_id)
-    payload = payload.model_copy(update={"request_id": request_id})
+    payload = payload.model_copy(update={"request_id": request_id, "user_id": current_user.user_id})
 
     gateway = build_model_gateway(
         log_service=ModelCallLogService(db_session),
@@ -51,9 +54,11 @@ async def embeddings(
         payload: EmbeddingRequest,
         request: Request,
         db_session: AsyncSession = Depends(get_db_session),
+        current_user: CurrentUser = Depends(require_current_user),
 ):
+    ensure_tenant_allowed(payload.tenant_id, current_user)
     request_id = get_request_id(request, payload.request_id)
-    payload = payload.model_copy(update={"request_id": request_id})
+    payload = payload.model_copy(update={"request_id": request_id, "user_id": current_user.user_id})
 
     gateway = build_model_gateway(
         log_service=ModelCallLogService(db_session),
@@ -71,6 +76,7 @@ async def stream_chat(
         payload: ChatRequest,
         request: Request,
         db_session: AsyncSession = Depends(get_db_session),
+        current_user: CurrentUser = Depends(require_current_user),
 ):
     """
     SSE 流式输出测试接口。
@@ -79,8 +85,9 @@ async def stream_chat(
     原因：SSE 协议要求持续返回 data: xxx 格式的事件流。
     但仍然返回 X-Request-ID，满足请求追踪要求。
     """
+    ensure_tenant_allowed(payload.tenant_id, current_user)
     request_id = get_request_id(request, payload.request_id)
-    payload = payload.model_copy(update={"request_id": request_id})
+    payload = payload.model_copy(update={"request_id": request_id, "user_id": current_user.user_id})
 
     gateway = build_model_gateway(
         log_service=ModelCallLogService(db_session),

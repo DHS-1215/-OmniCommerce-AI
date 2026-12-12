@@ -13,6 +13,7 @@ from fastapi import APIRouter, Depends, Path, Query, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.v1.helpers import get_request_id, to_response_data
+from app.core.auth_dependencies import CurrentUser, ensure_tenant_allowed, require_current_user
 from app.core.response import ApiResponse, success_response
 from app.db.session import get_db_session
 from app.schemas.aftersale import AfterSaleCreateRequest
@@ -42,11 +43,13 @@ async def list_after_sale_tickets(
         ),
         after_sale_type: str | None = Query(default=None, description="售后类型"),
         db: AsyncSession = Depends(get_db_session),
+        current_user: CurrentUser = Depends(require_current_user),
 ) -> ApiResponse:
     """
     查询售后单列表。
     """
 
+    ensure_tenant_allowed(tenant_id, current_user)
     data = await aftersale_service.list_after_sale_tickets(
         db,
         tenant_id=tenant_id,
@@ -73,6 +76,7 @@ async def create_after_sale_ticket(
         request: Request,
         payload: AfterSaleCreateRequest,
         db: AsyncSession = Depends(get_db_session),
+        current_user: CurrentUser = Depends(require_current_user),
 ) -> ApiResponse:
     """
     创建售后单。
@@ -85,6 +89,7 @@ async def create_after_sale_ticket(
     - 不做智能售后决策
     """
 
+    ensure_tenant_allowed(payload.tenant_id, current_user)
     data = await aftersale_service.create_after_sale_ticket(
         db,
         request=payload,
@@ -106,11 +111,13 @@ async def get_after_sale_detail(
         ticket_no: str = Path(..., description="售后单业务编号"),
         tenant_id: UUID = Query(..., description="租户 ID"),
         db: AsyncSession = Depends(get_db_session),
+        current_user: CurrentUser = Depends(require_current_user),
 ) -> ApiResponse:
     """
     查询售后单详情。
     """
 
+    ensure_tenant_allowed(tenant_id, current_user)
     data = await aftersale_service.get_after_sale_detail(
         db,
         tenant_id=tenant_id,

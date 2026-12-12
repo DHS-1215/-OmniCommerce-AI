@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.v1.helpers import get_request_id, to_response_data
 from app.core.response import ApiResponse, success_response
+from app.core.auth_dependencies import CurrentUser, ensure_tenant_allowed, require_current_user
 from app.db.session import get_db_session
 from app.services.order_service import OrderService
 
@@ -37,6 +38,7 @@ async def list_orders(
         payment_status: str | None = Query(default=None, description="支付状态"),
         fulfillment_status: str | None = Query(default=None, description="履约状态"),
         db: AsyncSession = Depends(get_db_session),
+        current_user: CurrentUser = Depends(require_current_user),
 ) -> ApiResponse:
     """
     查询订单列表。
@@ -44,6 +46,7 @@ async def list_orders(
     可按用户、订单状态、支付状态、履约状态筛选。
     """
 
+    tenant_id = ensure_tenant_allowed(tenant_id, current_user)
     data = await order_service.list_orders(
         db,
         tenant_id=tenant_id,
@@ -70,6 +73,7 @@ async def get_order_detail(
         order_no: str = Path(..., description="订单业务编号"),
         tenant_id: UUID = Query(..., description="租户 ID"),
         db: AsyncSession = Depends(get_db_session),
+        current_user: CurrentUser = Depends(require_current_user),
 ) -> ApiResponse:
     """
     查询订单详情。
@@ -77,6 +81,7 @@ async def get_order_detail(
     返回订单主信息和订单明细。
     """
 
+    tenant_id = ensure_tenant_allowed(tenant_id, current_user)
     data = await order_service.get_order_detail(
         db,
         tenant_id=tenant_id,

@@ -13,6 +13,7 @@ from fastapi import APIRouter, Depends, Path, Query, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.v1.helpers import get_request_id, to_response_data
+from app.core.auth_dependencies import CurrentUser, ensure_tenant_allowed, require_current_user
 from app.core.response import ApiResponse, success_response
 from app.db.session import get_db_session
 from app.schemas.ticket import CustomerServiceTicketCreateRequest
@@ -43,11 +44,13 @@ async def list_customer_service_tickets(
         category: str | None = Query(default=None, description="工单分类"),
         priority: str | None = Query(default=None, description="优先级"),
         db: AsyncSession = Depends(get_db_session),
+        current_user: CurrentUser = Depends(require_current_user),
 ) -> ApiResponse:
     """
     查询客服工单列表。
     """
 
+    ensure_tenant_allowed(tenant_id, current_user)
     data = await ticket_service.list_tickets(
         db,
         tenant_id=tenant_id,
@@ -75,6 +78,7 @@ async def create_customer_service_ticket(
         request: Request,
         payload: CustomerServiceTicketCreateRequest,
         db: AsyncSession = Depends(get_db_session),
+        current_user: CurrentUser = Depends(require_current_user),
 ) -> ApiResponse:
     """
     创建客服工单。
@@ -83,6 +87,7 @@ async def create_customer_service_ticket(
     后续窗口 7 可以复用 service 层创建工单。
     """
 
+    ensure_tenant_allowed(payload.tenant_id, current_user)
     data = await ticket_service.create_ticket(
         db,
         request=payload,
@@ -104,11 +109,13 @@ async def get_customer_service_ticket_detail(
         ticket_no: str = Path(..., description="客服工单业务编号"),
         tenant_id: UUID = Query(..., description="租户 ID"),
         db: AsyncSession = Depends(get_db_session),
+        current_user: CurrentUser = Depends(require_current_user),
 ) -> ApiResponse:
     """
     查询客服工单详情。
     """
 
+    ensure_tenant_allowed(tenant_id, current_user)
     data = await ticket_service.get_ticket_detail(
         db,
         tenant_id=tenant_id,
