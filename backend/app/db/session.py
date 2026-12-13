@@ -6,6 +6,7 @@ IDE       :PyCharm
 """
 # 每次解决问题，我都在成长，不要着急，不要气馁！
 from collections.abc import AsyncGenerator
+import os
 
 from sqlalchemy.ext.asyncio import (
     AsyncSession,
@@ -14,15 +15,29 @@ from sqlalchemy.ext.asyncio import (
 )
 
 from app.core.config import get_settings
+from app.db.ws01_case import CaseIdentity, connect_case
 
 settings = get_settings()
 
-engine = create_async_engine(
-    settings.database_url,
-    echo=settings.app_debug,
-    pool_pre_ping=True,
-    future=True,
-)
+case_identity = CaseIdentity.from_environment(os.environ)
+if case_identity is None:
+    engine = create_async_engine(
+        settings.database_url,
+        echo=settings.app_debug,
+        pool_pre_ping=True,
+        future=True,
+    )
+else:
+    async def _case_connection():
+        return await connect_case(case_identity)
+
+    engine = create_async_engine(
+        'postgresql+asyncpg://',
+        async_creator=_case_connection,
+        echo=False,
+        pool_pre_ping=True,
+        future=True,
+    )
 
 AsyncSessionLocal = async_sessionmaker(
     bind=engine,
