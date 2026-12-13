@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
 from app.core.exceptions import BaseAppException, BusinessException
+from app.core.resource_authorization import creation_acl, principal_for
 from app.llm.gateway import build_model_gateway
 from app.models.knowledge import KnowledgeChunk, KnowledgeDocument
 from app.rag.answer_generator import RagAnswerGenerator
@@ -68,6 +69,8 @@ class KnowledgeService:
         后续可迁移到异步任务，但主流程合同不变。
         """
 
+        user_id = principal_for(db, tenant_id, write=True).user_id
+        acl_json = creation_acl(acl_json)
         filename = file.filename or "uploaded_document"
         mime_type = file.content_type
 
@@ -132,7 +135,7 @@ class KnowledgeService:
             status="parsing",
             parser_status="running",
             language=language,
-            acl_json=acl_json or {},
+            acl_json=acl_json,
             metadata_json={
                 "filename": filename,
                 "content_hash": content_hash,
@@ -194,13 +197,11 @@ class KnowledgeService:
                     )
                 )
 
-            db_chunks = await repository.create_chunks(db_chunks)
-
-            await repository.update_document_status(
-                document_id=document.id,
-                status="chunked",
-                parser_status="success",
-            )
+            # Ingestion owns only the new rows, even when the uploader has no read grant.
+            db.add_all(db_chunks)
+            document.status = "chunked"
+            document.parser_status = "success"
+            await db.flush()
 
             model_gateway = build_model_gateway(
                 log_service=ModelCallLogService(db),
@@ -264,12 +265,6 @@ class KnowledgeService:
                 document=document,
             )
 
-            await repository.update_document_status(
-                document_id=document.id,
-                status="indexed",
-                parser_status="success",
-            )
-
             await db.commit()
             await db.refresh(document)
 
@@ -292,6 +287,12 @@ class KnowledgeService:
             document=KnowledgeDocumentResponse.model_validate(document),
             chunk_count=len(db_chunks),
         )
+
+    async def get_document(self, db: AsyncSession, *, tenant_id: UUID, document_id: UUID):
+        doc = await KnowledgeRepository(db).get_document_by_id(
+            tenant_id=tenant_id, document_id=document_id,
+        )
+        return KnowledgeDocumentResponse.model_validate(doc) if doc is not None else None
 
     async def list_documents(
             self,
@@ -333,6 +334,7 @@ class KnowledgeService:
             request_id: str | None = None,
             user_id: UUID | None = None,
     ) -> KnowledgeSearchResponse:
+        user_id = principal_for(db, tenant_id).user_id
         effective_top_k = top_k or self.settings.rag_top_k
 
         started_at = time.perf_counter()
@@ -379,6 +381,7 @@ class KnowledgeService:
             request_id: str | None = None,
             user_id: UUID | None = None,
     ) -> KnowledgeAskResponse:
+        user_id = principal_for(db, tenant_id).user_id
         effective_top_k = top_k or self.settings.rag_top_k
 
         started_at = time.perf_counter()
@@ -455,6 +458,9 @@ class KnowledgeService:
             request_id: str | None = None,
             user_id: UUID | None = None,
     ) -> list[RetrievalHit]:
+        scope = await KnowledgeRepository(db).retrieval_scope(tenant_id)
+        if not scope:
+            return []
         model_gateway = build_model_gateway(
             log_service=ModelCallLogService(db),
         )
@@ -476,6 +482,7 @@ class KnowledgeService:
             user_id=user_id,
         )
 
+        hits = [hit for hit in hits if (hit.document_id, hit.chunk_id) in scope]
         reranker = NoopReranker()
         return reranker.rerank(
             query=query,

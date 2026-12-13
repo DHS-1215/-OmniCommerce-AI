@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.agents.customer_service.service import CustomerServiceAgentService
 from app.agents.operation_copilot.service import OperationCopilotAgentService
 from app.agents.shopping_guide.service import ShoppingGuideAgentService
+from app.api.v1.resource_context import bind_principal
 from app.core.response import success_response
 from app.core.auth_dependencies import CurrentUser, ensure_tenant_allowed, require_current_user
 from app.db.session import get_db_session
@@ -21,7 +22,7 @@ from app.schemas.agent import CustomerServiceChatRequest
 from app.schemas.operation_copilot import OperationCopilotChatRequest
 from app.schemas.shopping_guide import ShoppingGuideChatRequest
 
-router = APIRouter()
+router = APIRouter(dependencies=[Depends(bind_principal)])
 
 
 @router.post("/customer-service/chat")

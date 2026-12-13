@@ -31,7 +31,7 @@ class KnowledgeDocumentResponse(BaseModel):
     language: str | None = None
     content_hash: str | None = None
     status: str
-    parser_status: str
+    parser_status: str | None
     acl_json: dict[str, Any] | None = None
     metadata_json: dict[str, Any] | None = None
     created_at: datetime

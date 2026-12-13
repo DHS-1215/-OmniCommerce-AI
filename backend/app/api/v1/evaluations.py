@@ -13,6 +13,7 @@ from fastapi import APIRouter, Depends, Query, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth_dependencies import CurrentUser, ensure_tenant_allowed, require_roles, require_current_user
+from app.api.v1.resource_context import bind_principal
 from app.core.response import success_response
 from app.db.session import get_db_session
 from app.schemas.evaluation import (
@@ -25,7 +26,7 @@ from app.schemas.evaluation import (
 )
 from app.services.evaluation_service import EvaluationService
 
-router = APIRouter()
+router = APIRouter(dependencies=[Depends(bind_principal)])
 
 
 @router.post("/cases")

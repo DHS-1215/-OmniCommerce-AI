@@ -12,6 +12,7 @@ IDE       :PyCharm
 import uuid
 
 from sqlalchemy import (
+    event,
     ForeignKey,
     Index,
     Integer,
@@ -22,6 +23,7 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
+from app.core.resource_authorization import creation_acl
 from app.db.base import Base
 from app.models.mixins import BusinessBaseMixin
 
@@ -140,6 +142,11 @@ class KnowledgeDocument(BusinessBaseMixin, Base):
             "source_type",
         ),
     )
+
+
+@event.listens_for(KnowledgeDocument, "before_insert")
+def normalize_new_acl(mapper, connection, document):
+    document.acl_json = creation_acl(document.acl_json)
 
 
 class KnowledgeChunk(BusinessBaseMixin, Base):

@@ -24,6 +24,7 @@ from decimal import Decimal
 from sqlalchemy import select
 
 import app.models  # noqa: F401
+from app.core.resource_authorization import creation_acl
 from app.db.session import AsyncSessionLocal
 from app.models.agent import AgentStepLog, AgentTask, ToolCallLog
 from app.models.evaluation import EvaluationCase, EvaluationResult
@@ -324,7 +325,7 @@ async def seed() -> None:
             status="indexed",
             parser_status="success",
             language="zh-CN",
-            acl_json={"roles": ["customer_service", "operator"]},
+            acl_json=creation_acl(),
             metadata_json={"seed": True},
         )
 

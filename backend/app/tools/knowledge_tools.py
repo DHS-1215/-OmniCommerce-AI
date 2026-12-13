@@ -4,6 +4,7 @@ from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.resource_authorization import principal_for
 from app.core.exceptions import BaseAppException
 from app.services.knowledge_service import KnowledgeService
 from app.tools.base import (
@@ -37,6 +38,7 @@ class KnowledgeTools:
         tool_name = "search_knowledge"
 
         try:
+            user_id = principal_for(self.db, tenant_id).user_id
             result = await self.knowledge_service.search(
                 self.db,
                 tenant_id=tenant_id,
@@ -66,6 +68,7 @@ class KnowledgeTools:
         tool_name = "rag_policy_ask"
 
         try:
+            user_id = principal_for(self.db, tenant_id).user_id
             result = await self.knowledge_service.ask(
                 self.db,
                 tenant_id=tenant_id,
