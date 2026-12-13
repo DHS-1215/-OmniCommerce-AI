@@ -16,6 +16,7 @@ from app.core.config import Settings, get_settings
 from app.core.exceptions import ModelGatewayException
 from app.llm.router import ModelProviderRouter, build_default_provider_router
 from app.llm.schemas import ChatRequest, ChatResponse, EmbeddingRequest, EmbeddingResponse
+from app.llm.stream_cleanup import closing_stream
 from app.services.model_call_log_service import ModelCallLogService
 
 logger = logging.getLogger(__name__)
@@ -264,33 +265,37 @@ class ModelGateway:
         chunks: list[str] = []
 
         try:
-            async for chunk in provider.stream_chat(
+            async with closing_stream(provider.stream_chat(
                     request.model_copy(update={"model": model_name})
-            ):
-                chunks.append(chunk)
-                yield chunk
+            )) as stream:
+                async for chunk in stream:
+                    chunks.append(chunk)
+                    yield chunk
 
             latency_ms = int((time.perf_counter() - start) * 1000)
-            await self.log_service.create_log(
-                tenant_id=request.tenant_id,
-                request_id=request.request_id,
-                user_id=request.user_id,
-                provider=provider.provider_name,
-                model_name=model_name,
-                model_type="llm",
-                call_type="stream_chat",
-                prompt_template_id=request.prompt_template_id,
-                prompt_version_id=request.prompt_version_id,
-                latency_ms=latency_ms,
-                status="success",
-                input_summary=summarize_messages(request),
-                output_summary=truncate_text("".join(chunks)),
-                metadata_json={
-                    "stream": True,
-                    "chunk_count": len(chunks),
-                    "retry_count": 0,
-                },
-            )
+            try:
+                await self.log_service.create_log(
+                    tenant_id=request.tenant_id,
+                    request_id=request.request_id,
+                    user_id=request.user_id,
+                    provider=provider.provider_name,
+                    model_name=model_name,
+                    model_type="llm",
+                    call_type="stream_chat",
+                    prompt_template_id=request.prompt_template_id,
+                    prompt_version_id=request.prompt_version_id,
+                    latency_ms=latency_ms,
+                    status="success",
+                    input_summary=summarize_messages(request),
+                    output_summary=truncate_text("".join(chunks)),
+                    metadata_json={
+                        "stream": True,
+                        "chunk_count": len(chunks),
+                        "retry_count": 0,
+                    },
+                )
+            except Exception:
+                logger.exception("Unable to persist successful stream model-call log")
 
         except ModelGatewayException as exc:
             latency_ms = int((time.perf_counter() - start) * 1000)
@@ -316,6 +321,28 @@ class ModelGateway:
                     "chunk_count": len(chunks),
                     "retry_count": get_retry_count(exc),
                 },
+            )
+            raise
+
+        except Exception as exc:
+            await self._record_failure(
+                exc,
+                tenant_id=request.tenant_id,
+                request_id=request.request_id,
+                user_id=request.user_id,
+                provider=request.provider or self.settings.default_llm_provider,
+                model_name=model_name,
+                model_type="llm",
+                call_type="stream_chat",
+                prompt_template_id=request.prompt_template_id,
+                prompt_version_id=request.prompt_version_id,
+                latency_ms=int((time.perf_counter() - start) * 1000),
+                status="failed",
+                error_code="MODEL_STREAM_FAILED",
+                error_message=truncate_text(str(exc)),
+                input_summary=summarize_messages(request),
+                output_summary=truncate_text("".join(chunks)) if chunks else None,
+                metadata_json={"stream": True, "chunk_count": len(chunks)},
             )
             raise
 

@@ -18,9 +18,16 @@ from app.core.auth_dependencies import CurrentUser, ensure_tenant_allowed, requi
 from app.db.session import get_db_session
 from app.llm.gateway import build_model_gateway
 from app.llm.schemas import ChatRequest, EmbeddingRequest
+from app.llm.stream_cleanup import closing_stream
 from app.services.model_call_log_service import ModelCallLogService
 
 router = APIRouter()
+
+
+class ClosingStreamingResponse(StreamingResponse):
+    async def stream_response(self, send):
+        async with closing_stream(self.body_iterator):
+            await super().stream_response(send)
 
 
 def get_request_id(request: Request, fallback: str | None = None) -> str | None:
@@ -89,16 +96,21 @@ async def stream_chat(
     request_id = get_request_id(request, payload.request_id)
     payload = payload.model_copy(update={"request_id": request_id, "user_id": current_user.user_id})
 
+    # Authentication's read transaction must not keep its connection during
+    # the model stream. The dependency's later close remains idempotent.
+    await db_session.close()
+
     gateway = build_model_gateway(
         log_service=ModelCallLogService(),
     )
 
     async def event_generator():
-        async for chunk in gateway.stream_chat(payload):
-            yield f"data: {json.dumps({'content': chunk}, ensure_ascii=False)}\n\n"
+        async with closing_stream(gateway.stream_chat(payload)) as stream:
+            async for chunk in stream:
+                yield f"data: {json.dumps({'content': chunk}, ensure_ascii=False)}\n\n"
         yield "data: [DONE]\n\n"
 
-    return StreamingResponse(
+    return ClosingStreamingResponse(
         event_generator(),
         media_type="text/event-stream",
         headers={
