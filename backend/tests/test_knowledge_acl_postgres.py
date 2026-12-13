@@ -203,6 +203,7 @@ def test_upload_acl(case_client, documents, monkeypatch):
             await anext(binding)
             result = await KnowledgeService().upload_document(
                 db, tenant_id=admin.tenant_id, title="from-service", acl_json=acl,
+                owns_transaction=True,
                 file=UploadFile(filename="file.txt", file=BytesIO(content)))
             assert result.chunk_count == 1
             assert await KnowledgeService().get_document(

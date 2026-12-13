@@ -7,6 +7,7 @@ IDE       :PyCharm
 作者      :董宏升
 """
 # 每次解决问题，我都在成长，不要着急，不要气馁！
+import logging
 import time
 from collections.abc import AsyncIterator
 from typing import Any
@@ -16,6 +17,8 @@ from app.core.exceptions import ModelGatewayException
 from app.llm.router import ModelProviderRouter, build_default_provider_router
 from app.llm.schemas import ChatRequest, ChatResponse, EmbeddingRequest, EmbeddingResponse
 from app.services.model_call_log_service import ModelCallLogService
+
+logger = logging.getLogger(__name__)
 
 
 def truncate_text(text: str | None, max_length: int = 500) -> str | None:
@@ -75,6 +78,18 @@ class ModelGateway:
         self.log_service = log_service
         self.settings = settings or get_settings()
 
+    async def _record_failure(self, original_error: Exception, **values: Any) -> None:
+        try:
+            await self.log_service.create_log(**values)
+        except Exception as log_error:
+            logger.error(
+                "Model call failed (%s); recording the failure also failed (%s)",
+                type(original_error).__name__, type(log_error).__name__, exc_info=True,
+            )
+            original_error.add_note(
+                f"Model failure logging failed: {type(log_error).__name__}"
+            )
+
     async def chat(self, request: ChatRequest) -> ChatResponse:
         provider = self.provider_router.get_chat_provider(request.provider)
         model_name = request.model or self.settings.default_llm_model
@@ -112,7 +127,8 @@ class ModelGateway:
 
         except ModelGatewayException as exc:
             latency_ms = int((time.perf_counter() - start) * 1000)
-            await self.log_service.create_log(
+            await self._record_failure(
+                exc,
                 tenant_id=request.tenant_id,
                 request_id=request.request_id,
                 user_id=request.user_id,
@@ -135,7 +151,8 @@ class ModelGateway:
 
         except Exception as exc:
             latency_ms = int((time.perf_counter() - start) * 1000)
-            await self.log_service.create_log(
+            await self._record_failure(
+                exc,
                 tenant_id=request.tenant_id,
                 request_id=request.request_id,
                 user_id=request.user_id,
@@ -194,7 +211,8 @@ class ModelGateway:
 
         except ModelGatewayException as exc:
             latency_ms = int((time.perf_counter() - start) * 1000)
-            await self.log_service.create_log(
+            await self._record_failure(
+                exc,
                 tenant_id=request.tenant_id,
                 request_id=request.request_id,
                 user_id=request.user_id,
@@ -217,7 +235,8 @@ class ModelGateway:
 
         except Exception as exc:
             latency_ms = int((time.perf_counter() - start) * 1000)
-            await self.log_service.create_log(
+            await self._record_failure(
+                exc,
                 tenant_id=request.tenant_id,
                 request_id=request.request_id,
                 user_id=request.user_id,
@@ -275,7 +294,8 @@ class ModelGateway:
 
         except ModelGatewayException as exc:
             latency_ms = int((time.perf_counter() - start) * 1000)
-            await self.log_service.create_log(
+            await self._record_failure(
+                exc,
                 tenant_id=request.tenant_id,
                 request_id=request.request_id,
                 user_id=request.user_id,

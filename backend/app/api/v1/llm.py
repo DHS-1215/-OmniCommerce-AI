@@ -39,7 +39,7 @@ async def chat(
     payload = payload.model_copy(update={"request_id": request_id, "user_id": current_user.user_id})
 
     gateway = build_model_gateway(
-        log_service=ModelCallLogService(db_session),
+        log_service=ModelCallLogService(),
     )
     result = await gateway.chat(payload)
 
@@ -61,7 +61,7 @@ async def embeddings(
     payload = payload.model_copy(update={"request_id": request_id, "user_id": current_user.user_id})
 
     gateway = build_model_gateway(
-        log_service=ModelCallLogService(db_session),
+        log_service=ModelCallLogService(),
     )
     result = await gateway.embeddings(payload)
 
@@ -90,7 +90,7 @@ async def stream_chat(
     payload = payload.model_copy(update={"request_id": request_id, "user_id": current_user.user_id})
 
     gateway = build_model_gateway(
-        log_service=ModelCallLogService(db_session),
+        log_service=ModelCallLogService(),
     )
 
     async def event_generator():

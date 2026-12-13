@@ -61,7 +61,7 @@ class CustomerServiceAgentService:
     ) -> CustomerServiceChatResponse:
         prompt_service = PromptService()
 
-        model_call_log_service = ModelCallLogService(self.db)
+        model_call_log_service = ModelCallLogService()
         model_gateway = build_model_gateway(model_call_log_service)
 
         agent_task_service = AgentTaskService(self.db)

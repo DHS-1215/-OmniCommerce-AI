@@ -686,7 +686,7 @@ class ContentGenerationService:
         model = model_config.get("model")
 
         gateway = self.model_gateway or build_model_gateway(
-            log_service=ModelCallLogService(db),
+            log_service=ModelCallLogService(),
         )
 
         chat_request = ChatRequest(

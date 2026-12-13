@@ -11,9 +11,11 @@ import uuid
 from decimal import Decimal
 from typing import Any
 
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import select
 
+from app.db.session import AsyncSessionLocal
 from app.models.llm import ModelCallLog
+from app.models.prompt import PromptTemplate, PromptVersion
 
 
 class ModelCallLogService:
@@ -24,8 +26,8 @@ class ModelCallLogService:
     不负责真实模型调用，不负责 Prompt 渲染，不负责 Agent / RAG。
     """
 
-    def __init__(self, db_session: AsyncSession) -> None:
-        self.db_session = db_session
+    def __init__(self, *, session_factory=None) -> None:
+        self.session_factory = session_factory or AsyncSessionLocal
 
     async def create_log(
             self,
@@ -76,13 +78,24 @@ class ModelCallLogService:
             metadata_json=metadata_json,
         )
 
-        self.db_session.add(log)
-
-        try:
-            await self.db_session.commit()
-            await self.db_session.refresh(log)
-        except Exception:
-            await self.db_session.rollback()
-            raise
+        # This session owns only the model-call record. Prompt foreign keys must
+        # already be committed and visible to an independent transaction.
+        async with self.session_factory() as session:
+            for model, identifier in (
+                (PromptTemplate, prompt_template_id),
+                (PromptVersion, prompt_version_id),
+            ):
+                if identifier is not None and await session.scalar(
+                    select(model.id).where(model.id == identifier)
+                ) is None:
+                    raise ValueError("Model log prompt reference is not independently visible")
+            session.add(log)
+            try:
+                await session.flush()
+                await session.refresh(log)
+                await session.commit()
+            except Exception:
+                await session.rollback()
+                raise
 
         return log

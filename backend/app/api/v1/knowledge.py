@@ -66,6 +66,7 @@ async def upload_knowledge_document(
         language=language,
         request_id=get_request_id(request),
         user_id=user_id,
+        owns_transaction=True,
     )
 
     return success_response(

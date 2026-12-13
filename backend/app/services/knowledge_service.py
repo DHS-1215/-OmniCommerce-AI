@@ -1,9 +1,10 @@
 from __future__ import annotations
 
 import hashlib
+import logging
+import time
 import uuid
 from uuid import UUID
-import time
 
 from fastapi import UploadFile
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -37,6 +38,8 @@ from app.services.model_call_log_service import ModelCallLogService
 from app.services.prompt_service import PromptService
 from app.storage.minio_storage import MinIOStorageClient
 
+logger = logging.getLogger(__name__)
+
 
 class KnowledgeService:
     """
@@ -59,16 +62,20 @@ class KnowledgeService:
             acl_json: dict | None = None,
             request_id: str | None = None,
             user_id: UUID | None = None,
+            owns_transaction: bool = False,
     ) -> KnowledgeDocumentUploadResponse:
         """
         上传文档并完成 RAG 入库主链路。
 
+        调用者必须明确拥有该 Session 的事务，且其中不能包含其他用例的未提交写入。
         当前实现为同步链路：
         上传 -> 解析 -> 切片 -> embedding -> Qdrant 入库
 
         后续可迁移到异步任务，但主流程合同不变。
         """
 
+        if not owns_transaction:
+            raise ValueError("Knowledge upload requires ownership of the business transaction")
         user_id = principal_for(db, tenant_id, write=True).user_id
         acl_json = creation_acl(acl_json)
         filename = file.filename or "uploaded_document"
@@ -112,6 +119,7 @@ class KnowledgeService:
 
         storage_client = self._build_minio_storage_client()
         object_uploaded = False
+        commit_started = False
 
         try:
             stored_object = storage_client.put_bytes(
@@ -204,7 +212,7 @@ class KnowledgeService:
             await db.flush()
 
             model_gateway = build_model_gateway(
-                log_service=ModelCallLogService(db),
+                log_service=ModelCallLogService(),
             )
             embedder = RagEmbedder(model_gateway)
 
@@ -265,28 +273,47 @@ class KnowledgeService:
                 document=document,
             )
 
+            # Build the response while all attributes are loaded. A failure here
+            # remains inside the business transaction and receives compensation.
+            response = KnowledgeDocumentUploadResponse(
+                document=KnowledgeDocumentResponse.model_validate(document),
+                chunk_count=len(db_chunks),
+            )
+            commit_started = True
             await db.commit()
-            await db.refresh(document)
 
-        except BaseAppException:
-            await db.rollback()
-            if object_uploaded:
-                storage_client.delete_object_safely(object_key=storage_object_key)
-            raise
         except Exception as exc:
+            if commit_started:
+                try:
+                    transaction = db.get_transaction()
+                    if transaction is not None and transaction.is_active:
+                        await db.rollback()
+                except Exception:
+                    logger.warning("Knowledge upload session cleanup failed", exc_info=True)
+                logger.error("Knowledge upload commit failed; its outcome is unknown", exc_info=True)
+                raise BusinessException(
+                    code="KNOWLEDGE_COMMIT_OUTCOME_UNKNOWN",
+                    message="Knowledge upload commit outcome is unknown",
+                    data={"document_no": document_no},
+                ) from exc
             await db.rollback()
             if object_uploaded:
                 storage_client.delete_object_safely(object_key=storage_object_key)
+            if isinstance(exc, BaseAppException):
+                raise
             raise BusinessException(
                 code="KNOWLEDGE_DOCUMENT_INGEST_FAILED",
                 message="知识库文档入库失败",
                 data={"filename": filename, "error": str(exc)},
             ) from exc
 
-        return KnowledgeDocumentUploadResponse(
-            document=KnowledgeDocumentResponse.model_validate(document),
-            chunk_count=len(db_chunks),
-        )
+        # Commit succeeded. A later refresh failure must not delete the source
+        # object or claim that the committed transaction was rolled back.
+        try:
+            await db.refresh(document)
+        except Exception:
+            logger.warning("Knowledge upload committed, post-commit refresh failed", exc_info=True)
+        return response
 
     async def get_document(self, db: AsyncSession, *, tenant_id: UUID, document_id: UUID):
         doc = await KnowledgeRepository(db).get_document_by_id(
@@ -424,7 +451,7 @@ class KnowledgeService:
         citations = citation_builder.build(hits=built_context.hits)
 
         model_gateway = build_model_gateway(
-            log_service=ModelCallLogService(db),
+            log_service=ModelCallLogService(),
         )
         answer_generator = RagAnswerGenerator(
             prompt_service=PromptService(),
@@ -462,7 +489,7 @@ class KnowledgeService:
         if not scope:
             return []
         model_gateway = build_model_gateway(
-            log_service=ModelCallLogService(db),
+            log_service=ModelCallLogService(),
         )
         embedder = RagEmbedder(model_gateway)
 

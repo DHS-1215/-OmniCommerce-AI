@@ -31,7 +31,7 @@ class ShoppingGuideAgentService:
 
         self.prompt_service = PromptService()
 
-        self.model_call_log_service = ModelCallLogService(db)
+        self.model_call_log_service = ModelCallLogService()
         self.model_gateway = build_model_gateway(self.model_call_log_service)
 
         self.agent_task_service = AgentTaskService(db)
