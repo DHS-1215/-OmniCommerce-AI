@@ -29,6 +29,7 @@ from app.evaluations.agent_eval import AgentEvaluator
 from app.evaluations.metrics import flatten_text
 from app.evaluations.rag_eval import RagEvaluator
 from app.repositories.evaluation_repository import EvaluationRepository
+from app.services.agent_log_transaction import AgentAuditError
 from app.schemas.common import PageResponse
 from app.schemas.evaluation import (
     AgentEvaluationRunRequest,
@@ -388,6 +389,8 @@ class EvaluationService:
                     )
                 )
                 status_value = "failed" if error_message else "success"
+            except AgentAuditError:
+                raise
             except Exception as exc:  # noqa: BLE001
                 await db.rollback()
                 status_value = "failed"

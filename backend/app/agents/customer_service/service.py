@@ -64,9 +64,9 @@ class CustomerServiceAgentService:
         model_call_log_service = ModelCallLogService()
         model_gateway = build_model_gateway(model_call_log_service)
 
-        agent_task_service = AgentTaskService(self.db)
-        step_log_service = AgentStepLogService(self.db)
-        tool_call_log_service = ToolCallLogService(self.db)
+        agent_task_service = AgentTaskService()
+        step_log_service = AgentStepLogService()
+        tool_call_log_service = ToolCallLogService()
 
         product_tools = ProductTools(
             db=self.db,

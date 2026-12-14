@@ -34,9 +34,9 @@ class ShoppingGuideAgentService:
         self.model_call_log_service = ModelCallLogService()
         self.model_gateway = build_model_gateway(self.model_call_log_service)
 
-        self.agent_task_service = AgentTaskService(db)
-        self.step_log_service = AgentStepLogService(db)
-        self.tool_call_log_service = ToolCallLogService(db)
+        self.agent_task_service = AgentTaskService()
+        self.step_log_service = AgentStepLogService()
+        self.tool_call_log_service = ToolCallLogService()
 
         self.workflow = build_shopping_guide_workflow()
 

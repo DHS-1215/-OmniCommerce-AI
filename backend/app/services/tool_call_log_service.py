@@ -9,9 +9,8 @@ IDE       :PyCharm
 # 每次解决问题，我都在成长，不要着急，不要气馁！
 from uuid import UUID
 
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.models.agent import ToolCallLog
+from app.services.agent_log_transaction import AgentLogSessionFactory, agent_log_session
 
 
 def _truncate(value: str | None, max_length: int = 500) -> str | None:
@@ -28,8 +27,8 @@ class ToolCallLogService:
     每次 Agent 工具调用都必须记录 tool_call_log。
     """
 
-    def __init__(self, db: AsyncSession) -> None:
-        self.db = db
+    def __init__(self, *, session_factory=None) -> None:
+        self.session_factory = session_factory or AgentLogSessionFactory
 
     async def create_tool_call_log(
             self,
@@ -66,7 +65,8 @@ class ToolCallLogService:
         if hasattr(log, "error_message"):
             log.error_message = _truncate(error_message)
 
-        self.db.add(log)
-        await self.db.commit()
-        await self.db.refresh(log)
+        async with agent_log_session(self.session_factory) as db:
+            db.add(log)
+            await db.flush()
+            await db.refresh(log)
         return log

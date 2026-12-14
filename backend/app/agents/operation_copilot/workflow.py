@@ -8,6 +8,7 @@ IDE       :PyCharm
 """
 # 每次解决问题，我都在成长，不要着急，不要气馁！
 from langgraph.graph import END, StateGraph
+from app.agents.step_audit import audit_node
 
 from app.agents.operation_copilot.nodes import (
     build_metric_query_node,
@@ -25,12 +26,12 @@ def build_operation_copilot_workflow():
     workflow = StateGraph(OperationCopilotState)
 
     workflow.add_node("create_task", create_agent_task_node)
-    workflow.add_node("parse_intent", parse_intent_node)
-    workflow.add_node("build_metric_query", build_metric_query_node)
-    workflow.add_node("guard_sql", guard_sql_node)
-    workflow.add_node("execute_sql", execute_sql_node)
-    workflow.add_node("generate_answer", generate_answer_node)
-    workflow.add_node("finalize_task", finalize_task_node)
+    workflow.add_node("parse_intent", audit_node(parse_intent_node, "parse_intent", 2))
+    workflow.add_node("build_metric_query", audit_node(build_metric_query_node, "build_metric_query", 3))
+    workflow.add_node("guard_sql", audit_node(guard_sql_node, "guard_sql", 4))
+    workflow.add_node("execute_sql", audit_node(execute_sql_node, "execute_sql", 5))
+    workflow.add_node("generate_answer", audit_node(generate_answer_node, "generate_answer", 6))
+    workflow.add_node("finalize_task", audit_node(finalize_task_node, "finalize_task", 7))
 
     workflow.set_entry_point("create_task")
 

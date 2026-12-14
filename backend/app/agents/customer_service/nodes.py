@@ -31,6 +31,7 @@ from app.services.agent_step_log_service import AgentStepLogService
 from app.tools.base import ToolResult, summarize_value, tool_result_to_log_summary
 
 from app.services.tool_call_log_service import ToolCallLogService
+from app.services.agent_log_transaction import AgentAuditError
 
 from app.tools.order_tools import OrderTools
 from app.tools.product_tools import ProductTools
@@ -494,6 +495,8 @@ async def identify_intent_node(
         }
         return state
 
+    except AgentAuditError:
+        raise
     except BaseAppException as exc:
         fallback_intent, fallback_confidence, fallback_reason = rule_based_intent(message)
 
@@ -508,6 +511,8 @@ async def identify_intent_node(
         }
         return state
 
+    except AgentAuditError:
+        raise
     except Exception as exc:
         fallback_intent, fallback_confidence, fallback_reason = rule_based_intent(message)
 
@@ -724,8 +729,20 @@ async def call_tool_with_log(
 
     start = time.perf_counter()
 
+    write_tools = {"create_aftersale_ticket": 30, "create_customer_service_ticket": 40}
+    audit_step = None
+    if tool_name in write_tools:
+        audit_step = await AgentStepLogService(
+            session_factory=tool_call_log_service.session_factory
+        ).create_step(tenant_id=state["tenant_id"], agent_task_id=state["agent_task_id"],
+                      step_name=f"tool:{tool_name}", step_order=write_tools[tool_name],
+                      input_summary=summarize_value(tool_input),
+                      request_id=state.get("request_id"), status="running")
+
     try:
         result = await tool_func()
+    except AgentAuditError:
+        raise
     except Exception as exc:
         result = ToolResult.fail(
             tool_name=tool_name,
@@ -735,20 +752,32 @@ async def call_tool_with_log(
 
     latency_ms = int((time.perf_counter() - start) * 1000)
 
-    await tool_call_log_service.create_tool_call_log(
-        tenant_id=state["tenant_id"],
-        request_id=state.get("request_id"),
-        agent_task_id=state["agent_task_id"],
-        agent_step_log_id=agent_step_log_id,
-        tool_name=result.tool_name or tool_name,
-        tool_type=tool_type,
-        input_summary=summarize_value(tool_input),
-        output_summary=tool_result_to_log_summary(result),
-        status="success" if result.success else "failed",
-        latency_ms=latency_ms,
-        error_code=result.error_code,
-        error_message=result.error_message,
-    )
+    try:
+        await tool_call_log_service.create_tool_call_log(
+            tenant_id=state["tenant_id"],
+            request_id=state.get("request_id"),
+            agent_task_id=state["agent_task_id"],
+            agent_step_log_id=audit_step.id if audit_step is not None else agent_step_log_id,
+            tool_name=result.tool_name or tool_name,
+            tool_type=tool_type,
+            input_summary=summarize_value(tool_input),
+            output_summary=tool_result_to_log_summary(result),
+            status="success" if result.success else "failed",
+            latency_ms=latency_ms,
+            error_code=result.error_code,
+            error_message=result.error_message,
+        )
+        if audit_step is not None:
+            audit_service = AgentStepLogService(session_factory=tool_call_log_service.session_factory)
+            if result.success:
+                await audit_service.mark_success(step=audit_step, output_summary=tool_result_to_log_summary(result))
+            else:
+                await audit_service.mark_failed(step=audit_step, error_message=result.error_message)
+    except AgentAuditError as exc:
+        if audit_step is not None and result.success:
+            raise AgentAuditError("Write tool succeeded but its audit record failed",
+                                  data={"tool_name": tool_name, "business_result": "committed"}) from exc
+        raise
 
     tool_results = list(state.get("tool_results") or [])
     tool_results.append(
@@ -908,6 +937,8 @@ async def order_tool_node(
         )
         return state
 
+    except AgentAuditError:
+        raise
     except Exception as exc:
         state["error_code"] = "ORDER_TOOL_NODE_FAILED"
         state["error_message"] = f"订单工具节点执行失败：{exc.__class__.__name__}"
@@ -1136,6 +1167,8 @@ async def product_tool_node(
         )
         return state
 
+    except AgentAuditError:
+        raise
     except Exception as exc:
         state["error_code"] = "PRODUCT_TOOL_NODE_FAILED"
         state["error_message"] = f"商品工具节点执行失败：{exc.__class__.__name__}"
@@ -1403,6 +1436,10 @@ async def aftersale_tool_node(
         return state
 
 
+    except AgentAuditError:
+
+        raise
+
     except Exception as exc:
         state["error_code"] = "AFTERSALE_TOOL_NODE_FAILED"
         state["error_message"] = f"售后工具节点执行失败：{exc.__class__.__name__}: {exc}"
@@ -1523,6 +1560,8 @@ async def policy_rag_node(
         )
         return state
 
+    except AgentAuditError:
+        raise
     except Exception as exc:
         state["error_code"] = "POLICY_RAG_NODE_FAILED"
         state["error_message"] = f"政策知识库节点执行失败：{exc.__class__.__name__}"
@@ -1647,6 +1686,8 @@ async def handoff_tool_node(
         )
         return state
 
+    except AgentAuditError:
+        raise
     except Exception as exc:
         state["handoff_required"] = True
         state["handoff_reason"] = state.get("handoff_reason") or "人工转接节点执行异常"
@@ -1719,6 +1760,8 @@ async def validate_result_node(
         )
         return state
 
+    except AgentAuditError:
+        raise
     except Exception as exc:
         state["error_code"] = "VALIDATE_RESULT_NODE_FAILED"
         state["error_message"] = f"结果校验节点执行失败：{exc.__class__.__name__}"
@@ -2042,6 +2085,8 @@ async def generate_answer_node(
         )
         return state
 
+    except AgentAuditError:
+        raise
     except BaseAppException as exc:
         answer = _build_fallback_answer(state)
         state["answer"] = answer
@@ -2066,6 +2111,8 @@ async def generate_answer_node(
         )
         return state
 
+    except AgentAuditError:
+        raise
     except Exception as exc:
         answer = _build_fallback_answer(state)
         state["answer"] = answer

@@ -10,9 +10,8 @@ IDE       :PyCharm
 from datetime import datetime, timezone
 from uuid import UUID, uuid4
 
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.models.agent import AgentTask
+from app.services.agent_log_transaction import AgentLogSessionFactory, agent_log_session
 
 
 def _utc_now() -> datetime:
@@ -38,8 +37,8 @@ class AgentTaskService:
     不负责编排 LangGraph，也不负责调用工具。
     """
 
-    def __init__(self, db: AsyncSession) -> None:
-        self.db = db
+    def __init__(self, *, session_factory=None) -> None:
+        self.session_factory = session_factory or AgentLogSessionFactory
 
     async def create_task(
             self,
@@ -68,9 +67,10 @@ class AgentTaskService:
         if hasattr(task, "user_id"):
             task.user_id = user_id
 
-        self.db.add(task)
-        await self.db.commit()
-        await self.db.refresh(task)
+        async with agent_log_session(self.session_factory) as db:
+            db.add(task)
+            await db.flush()
+            await db.refresh(task)
         return task
 
     async def mark_success(
@@ -82,17 +82,20 @@ class AgentTaskService:
             handoff_required: bool | None = None,
             handoff_reason: str | None = None,
     ) -> AgentTask:
-        task.status = "success"
-        task.output_summary = _truncate(output_summary)
-        if intent is not None:
-            task.intent = intent
-        if handoff_required is not None:
-            task.handoff_required = handoff_required
-        if hasattr(task, "handoff_reason"):
-            task.handoff_reason = _truncate(handoff_reason)
-
-        await self.db.commit()
-        await self.db.refresh(task)
+        async with agent_log_session(self.session_factory) as db:
+            identifier, tenant_id = task.id, task.tenant_id
+            task = await db.get(AgentTask, identifier)
+            if task is None or task.tenant_id != tenant_id:
+                raise ValueError("Agent task not found")
+            task.status = "success"
+            task.output_summary = _truncate(output_summary)
+            if intent is not None:
+                task.intent = intent
+            if handoff_required is not None:
+                task.handoff_required = handoff_required
+            if hasattr(task, "handoff_reason"):
+                task.handoff_reason = _truncate(handoff_reason)
+            await db.flush()
         return task
 
     async def mark_failed(
@@ -102,15 +105,18 @@ class AgentTaskService:
             error_message: str | None = None,
             intent: str | None = None,
     ) -> AgentTask:
-        task.status = "failed"
-        task.output_summary = _truncate(error_message)
-        if intent is not None:
-            task.intent = intent
-        if hasattr(task, "error_message"):
-            task.error_message = _truncate(error_message)
-
-        await self.db.commit()
-        await self.db.refresh(task)
+        async with agent_log_session(self.session_factory) as db:
+            identifier, tenant_id = task.id, task.tenant_id
+            task = await db.get(AgentTask, identifier)
+            if task is None or task.tenant_id != tenant_id:
+                raise ValueError("Agent task not found")
+            task.status = "failed"
+            task.output_summary = _truncate(error_message)
+            if intent is not None:
+                task.intent = intent
+            if hasattr(task, "error_message"):
+                task.error_message = _truncate(error_message)
+            await db.flush()
         return task
 
     async def mark_handoff_required(
@@ -121,16 +127,19 @@ class AgentTaskService:
             intent: str | None = None,
             output_summary: str | None = None,
     ) -> AgentTask:
-        task.status = "handoff"
-        task.handoff_required = True
-        task.output_summary = _truncate(output_summary or reason)
-        if intent is not None:
-            task.intent = intent
-        if hasattr(task, "handoff_reason"):
-            task.handoff_reason = _truncate(reason)
-
-        await self.db.commit()
-        await self.db.refresh(task)
+        async with agent_log_session(self.session_factory) as db:
+            identifier, tenant_id = task.id, task.tenant_id
+            task = await db.get(AgentTask, identifier)
+            if task is None or task.tenant_id != tenant_id:
+                raise ValueError("Agent task not found")
+            task.status = "handoff"
+            task.handoff_required = True
+            task.output_summary = _truncate(output_summary or reason)
+            if intent is not None:
+                task.intent = intent
+            if hasattr(task, "handoff_reason"):
+                task.handoff_reason = _truncate(reason)
+            await db.flush()
         return task
 
     async def get_by_id(
@@ -139,7 +148,8 @@ class AgentTaskService:
             tenant_id: UUID,
             task_id: UUID,
     ) -> AgentTask | None:
-        task = await self.db.get(AgentTask, task_id)
+        async with agent_log_session(self.session_factory) as db:
+            task = await db.get(AgentTask, task_id)
         if task is None:
             return None
         if task.tenant_id != tenant_id:

@@ -7,14 +7,18 @@ IDE       :PyCharm
 作者      :董宏升
 """
 # 每次解决问题，我都在成长，不要着急，不要气馁！
+import logging
 import time
 from typing import Any
 
 from app.agents.operation_copilot.intents import detect_operation_intent, extract_metric_keys
 from app.agents.operation_copilot.state import OperationCopilotState
 from app.llm.schemas import ChatRequest, LLMMessage
+from app.services.agent_log_transaction import AgentAuditError
 from app.schemas.prompt import PromptRenderRequest
 from app.tools.base import tool_result_to_log_summary
+
+logger = logging.getLogger(__name__)
 
 
 async def create_agent_task_node(state: OperationCopilotState) -> OperationCopilotState:
@@ -44,6 +48,8 @@ async def create_agent_task_node(state: OperationCopilotState) -> OperationCopil
             agent_task_no = task.task_no
             state["runtime"]["agent_task"] = task
 
+        except AgentAuditError:
+            raise
         except Exception as exc:
             metadata["agent_task_log_error"] = str(exc)
 
@@ -353,6 +359,8 @@ async def generate_answer_node(state: OperationCopilotState) -> OperationCopilot
                 report = llm_content
                 llm_used = True
 
+        except AgentAuditError:
+            raise
         except Exception as exc:
             metadata = dict(state.get("metadata") or {})
             metadata["operation_report_generation_error"] = str(exc)
@@ -408,6 +416,8 @@ async def finalize_task_node(state: OperationCopilotState) -> OperationCopilotSt
                     handoff_required=False,
                     handoff_reason=None,
                 )
+        except AgentAuditError:
+            raise
         except Exception as exc:
             metadata = dict(state.get("metadata") or {})
             metadata["finalize_task_log_error"] = str(exc)
@@ -477,7 +487,7 @@ async def _log_step(
         return
 
     try:
-        step = await step_log_service.create_step(
+        step = state["runtime"].get("_active_audit_step") or await step_log_service.create_step(
             tenant_id=state["tenant_id"],
             agent_task_id=state["agent_task_id"],
             step_name=step_name,
@@ -500,6 +510,8 @@ async def _log_step(
                 latency_ms=latency_ms,
             )
 
+    except AgentAuditError:
+        raise
     except Exception as exc:
         metadata = dict(state.get("metadata") or {})
         metadata.setdefault("step_log_errors", []).append(
@@ -543,6 +555,7 @@ async def _log_tool_call(
             error_message=error_message,
         )
     except Exception as exc:
+        logger.exception("Optional read tool diagnostic logging failed")
         metadata = dict(state.get("metadata") or {})
         metadata.setdefault("tool_call_log_errors", []).append(
             {

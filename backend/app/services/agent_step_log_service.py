@@ -9,9 +9,8 @@ IDE       :PyCharm
 # 每次解决问题，我都在成长，不要着急，不要气馁！
 from uuid import UUID
 
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.models.agent import AgentStepLog
+from app.services.agent_log_transaction import AgentLogSessionFactory, agent_log_session
 
 
 def _truncate(value: str | None, max_length: int = 500) -> str | None:
@@ -28,8 +27,8 @@ class AgentStepLogService:
     每个 LangGraph 关键节点都应该记录一条 agent_step_log。
     """
 
-    def __init__(self, db: AsyncSession) -> None:
-        self.db = db
+    def __init__(self, *, session_factory=None) -> None:
+        self.session_factory = session_factory or AgentLogSessionFactory
 
     async def create_step(
             self,
@@ -52,9 +51,10 @@ class AgentStepLogService:
             status=status,
         )
 
-        self.db.add(step)
-        await self.db.commit()
-        await self.db.refresh(step)
+        async with agent_log_session(self.session_factory) as db:
+            db.add(step)
+            await db.flush()
+            await db.refresh(step)
         return step
 
     async def mark_success(
@@ -64,12 +64,15 @@ class AgentStepLogService:
             output_summary: str | None = None,
             latency_ms: int | None = None,
     ) -> AgentStepLog:
-        step.status = "success"
-        step.output_summary = _truncate(output_summary)
-        step.latency_ms = latency_ms
-
-        await self.db.commit()
-        await self.db.refresh(step)
+        async with agent_log_session(self.session_factory) as db:
+            identifier, tenant_id = step.id, step.tenant_id
+            step = await db.get(AgentStepLog, identifier)
+            if step is None or step.tenant_id != tenant_id:
+                raise ValueError("Agent step not found")
+            step.status = "success"
+            step.output_summary = _truncate(output_summary)
+            step.latency_ms = latency_ms
+            await db.flush()
         return step
 
     async def mark_failed(
@@ -79,13 +82,15 @@ class AgentStepLogService:
             error_message: str | None = None,
             latency_ms: int | None = None,
     ) -> AgentStepLog:
-        step.status = "failed"
-        step.output_summary = _truncate(error_message)
-        step.latency_ms = latency_ms
-
-        if hasattr(step, "error_message"):
-            step.error_message = _truncate(error_message)
-
-        await self.db.commit()
-        await self.db.refresh(step)
+        async with agent_log_session(self.session_factory) as db:
+            identifier, tenant_id = step.id, step.tenant_id
+            step = await db.get(AgentStepLog, identifier)
+            if step is None or step.tenant_id != tenant_id:
+                raise ValueError("Agent step not found")
+            step.status = "failed"
+            step.output_summary = _truncate(error_message)
+            step.latency_ms = latency_ms
+            if hasattr(step, "error_message"):
+                step.error_message = _truncate(error_message)
+            await db.flush()
         return step
