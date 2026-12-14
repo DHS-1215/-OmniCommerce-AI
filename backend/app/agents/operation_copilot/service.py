@@ -20,6 +20,7 @@ from app.services.prompt_service import PromptService
 from app.services.sql_guard_service import SqlGuardService
 from app.services.tool_call_log_service import ToolCallLogService
 from app.tools.bi_tools import BITools
+from app.tools.evaluation_policy import evaluation_tools
 
 
 class OperationCopilotAgentService:
@@ -28,12 +29,12 @@ class OperationCopilotAgentService:
 
         self.metric_service = MetricService()
         self.sql_guard_service = SqlGuardService()
-        self.bi_tools = BITools(
+        self.bi_tools = evaluation_tools(BITools(
             db=db,
             metric_service=self.metric_service,
             sql_guard_service=self.sql_guard_service,
             max_rows=100,
-        )
+        ))
 
         self.prompt_service = PromptService()
 

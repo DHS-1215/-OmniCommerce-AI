@@ -191,15 +191,7 @@ class CustomerServiceTicketService:
             opened_at=datetime.now(UTC),
         )
 
-        try:
-            created_ticket = await self.ticket_repository.create(
-                db,
-                ticket=ticket,
-            )
-            await db.commit()
-        except Exception:
-            await db.rollback()
-            raise
+        created_ticket = await self.ticket_repository.create(db, ticket=ticket)
 
         return CustomerServiceTicketDetailResponse.model_validate(created_ticket)
 

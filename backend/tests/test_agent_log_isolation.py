@@ -229,13 +229,20 @@ async def test_workflow_node_error_marks_started_step_failed():
 
 
 @pytest.mark.anyio
-async def test_evaluation_does_not_hide_critical_audit_failure():
+async def test_evaluation_does_not_hide_critical_audit_failure(monkeypatch):
     from app.schemas.evaluation import AgentEvaluationRunRequest
     from app.services.evaluation_service import EvaluationService
     service = EvaluationService()
     service._load_cases = AsyncMock(return_value=[object(), object()])
     service.agent_evaluator.run_case = AsyncMock(side_effect=AgentAuditError())
-    db = SimpleNamespace(rollback=AsyncMock(), commit=AsyncMock())
+    class CaseSession:
+        info = {}
+        async def __aenter__(self):
+            return self
+        async def __aexit__(self, *args):
+            return None
+    monkeypatch.setattr("app.services.evaluation_service.AsyncSessionLocal", CaseSession)
+    db = SimpleNamespace(info={}, rollback=AsyncMock(), commit=AsyncMock())
     with pytest.raises(AgentAuditError):
         await service.run_agent_evaluation(db, payload=AgentEvaluationRunRequest(
             tenant_id=uuid4(), agent_type="customer_service"))

@@ -25,6 +25,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from starlette import status
 
 from app.core.exceptions import BaseAppException
+from app.db.session import AsyncSessionLocal
 from app.evaluations.agent_eval import AgentEvaluator
 from app.evaluations.metrics import flatten_text
 from app.evaluations.rag_eval import RagEvaluator
@@ -265,66 +266,68 @@ class EvaluationService:
         failed_count = 0
 
         for case in cases:
-            response_data = None
-            metric_values: dict[str, Any] = {}
-            latency_ms = 0
-            error_message = None
+            async with AsyncSessionLocal() as case_db:
+                case_db.info.update(db.info)
+                response_data = None
+                metric_values: dict[str, Any] = {}
+                latency_ms = 0
+                error_message = None
 
-            try:
-                response_data, metric_values, latency_ms, error_message = (
-                    await self.rag_evaluator.run_case(
-                        db,
-                        case=case,
-                        tenant_id=payload.tenant_id,
-                        top_k=payload.top_k,
-                        request_id=request_id,
+                try:
+                    response_data, metric_values, latency_ms, error_message = (
+                        await self.rag_evaluator.run_case(
+                            case_db,
+                            case=case,
+                            tenant_id=payload.tenant_id,
+                            top_k=payload.top_k,
+                            request_id=request_id,
+                        )
                     )
-                )
-                status_value = "failed" if error_message else "success"
-            except Exception as exc:  # noqa: BLE001
-                await db.rollback()
-                status_value = "failed"
-                error_message = str(exc)
+                    status_value = "failed" if error_message else "success"
+                except Exception as exc:  # noqa: BLE001
+                    await case_db.rollback()
+                    status_value = "failed"
+                    error_message = str(exc)
 
-            try:
-                result = await self.repository.create_result(
-                    db,
-                    tenant_id=payload.tenant_id,
-                    case_id=case.id,
-                    target_type="rag",
-                    target_id=payload.target_id or "knowledge_ask",
-                    run_no=run_no,
-                    request_id=request_id,
-                    status=status_value,
-                    score=metric_values.get("score"),
-                    answer_relevance=metric_values.get("answer_relevance"),
-                    faithfulness=metric_values.get("faithfulness"),
-                    context_recall=metric_values.get("context_recall"),
-                    context_precision=metric_values.get("context_precision"),
-                    latency_ms=latency_ms,
-                    input_summary=_truncate(case.input_json),
-                    output_summary=_truncate(response_data),
-                    error_message=error_message,
-                    metrics_json=metric_values.get("metrics_json"),
-                    metadata_json={
-                        "case_no": case.case_no,
-                        "case_type": case.case_type,
-                        "runner": "RagEvaluator",
-                        **(payload.metadata_json or {}),
-                    },
-                )
-                await db.commit()
-                await db.refresh(result)
-            except Exception:
-                await db.rollback()
-                raise
+                try:
+                    result = await self.repository.create_result(
+                        case_db,
+                        tenant_id=payload.tenant_id,
+                        case_id=case.id,
+                        target_type="rag",
+                        target_id=payload.target_id or "knowledge_ask",
+                        run_no=run_no,
+                        request_id=request_id,
+                        status=status_value,
+                        score=metric_values.get("score"),
+                        answer_relevance=metric_values.get("answer_relevance"),
+                        faithfulness=metric_values.get("faithfulness"),
+                        context_recall=metric_values.get("context_recall"),
+                        context_precision=metric_values.get("context_precision"),
+                        latency_ms=latency_ms,
+                        input_summary=_truncate(case.input_json),
+                        output_summary=_truncate(response_data),
+                        error_message=error_message,
+                        metrics_json=metric_values.get("metrics_json"),
+                        metadata_json={
+                            "case_no": case.case_no,
+                            "case_type": case.case_type,
+                            "runner": "RagEvaluator",
+                            **(payload.metadata_json or {}),
+                        },
+                    )
+                    await case_db.commit()
+                    await case_db.refresh(result)
+                except Exception:
+                    await case_db.rollback()
+                    raise
 
-            if status_value == "success":
-                success_count += 1
-            else:
-                failed_count += 1
+                if status_value == "success":
+                    success_count += 1
+                else:
+                    failed_count += 1
 
-            results.append(EvaluationResultResponse.model_validate(result))
+                results.append(EvaluationResultResponse.model_validate(result))
 
         return EvaluationRunResponse(
             run_no=run_no,
@@ -373,71 +376,73 @@ class EvaluationService:
         failed_count = 0
 
         for case in cases:
-            response_data = None
-            metric_values: dict[str, Any] = {}
-            latency_ms = 0
-            error_message = None
+            async with AsyncSessionLocal() as case_db:
+                case_db.info.update(db.info)
+                response_data = None
+                metric_values: dict[str, Any] = {}
+                latency_ms = 0
+                error_message = None
 
-            try:
-                response_data, metric_values, latency_ms, error_message = (
-                    await self.agent_evaluator.run_case(
-                        db,
-                        case=case,
-                        tenant_id=payload.tenant_id,
-                        agent_type=payload.agent_type,
-                        request_id=request_id,
+                try:
+                    response_data, metric_values, latency_ms, error_message = (
+                        await self.agent_evaluator.run_case(
+                            case_db,
+                            case=case,
+                            tenant_id=payload.tenant_id,
+                            agent_type=payload.agent_type,
+                            request_id=request_id,
+                        )
                     )
-                )
-                status_value = "failed" if error_message else "success"
-            except AgentAuditError:
-                raise
-            except Exception as exc:  # noqa: BLE001
-                await db.rollback()
-                status_value = "failed"
-                error_message = str(exc)
+                    status_value = "failed" if error_message else "success"
+                except AgentAuditError:
+                    raise
+                except Exception as exc:  # noqa: BLE001
+                    await case_db.rollback()
+                    status_value = "failed"
+                    error_message = str(exc)
 
-            try:
-                result = await self.repository.create_result(
-                    db,
-                    tenant_id=payload.tenant_id,
-                    case_id=case.id,
-                    target_type=target_type,
-                    target_id=payload.target_id or payload.agent_type,
-                    run_no=run_no,
-                    request_id=request_id,
-                    status=status_value,
-                    score=metric_values.get("score"),
-                    answer_relevance=metric_values.get("answer_relevance"),
-                    faithfulness=metric_values.get("faithfulness"),
-                    context_recall=metric_values.get("context_recall"),
-                    context_precision=metric_values.get("context_precision"),
-                    tool_call_success_rate=metric_values.get("tool_call_success_rate"),
-                    agent_task_success_rate=metric_values.get("agent_task_success_rate"),
-                    latency_ms=latency_ms,
-                    input_summary=_truncate(case.input_json),
-                    output_summary=_truncate(response_data),
-                    error_message=error_message,
-                    metrics_json=metric_values.get("metrics_json"),
-                    metadata_json={
-                        "case_no": case.case_no,
-                        "case_type": case.case_type,
-                        "agent_type": payload.agent_type,
-                        "runner": "AgentEvaluator",
-                        **(payload.metadata_json or {}),
-                    },
-                )
-                await db.commit()
-                await db.refresh(result)
-            except Exception:
-                await db.rollback()
-                raise
+                try:
+                    result = await self.repository.create_result(
+                        case_db,
+                        tenant_id=payload.tenant_id,
+                        case_id=case.id,
+                        target_type=target_type,
+                        target_id=payload.target_id or payload.agent_type,
+                        run_no=run_no,
+                        request_id=request_id,
+                        status=status_value,
+                        score=metric_values.get("score"),
+                        answer_relevance=metric_values.get("answer_relevance"),
+                        faithfulness=metric_values.get("faithfulness"),
+                        context_recall=metric_values.get("context_recall"),
+                        context_precision=metric_values.get("context_precision"),
+                        tool_call_success_rate=metric_values.get("tool_call_success_rate"),
+                        agent_task_success_rate=metric_values.get("agent_task_success_rate"),
+                        latency_ms=latency_ms,
+                        input_summary=_truncate(case.input_json),
+                        output_summary=_truncate(response_data),
+                        error_message=error_message,
+                        metrics_json=metric_values.get("metrics_json"),
+                        metadata_json={
+                            "case_no": case.case_no,
+                            "case_type": case.case_type,
+                            "agent_type": payload.agent_type,
+                            "runner": "AgentEvaluator",
+                            **(payload.metadata_json or {}),
+                        },
+                    )
+                    await case_db.commit()
+                    await case_db.refresh(result)
+                except Exception:
+                    await case_db.rollback()
+                    raise
 
-            if status_value == "success":
-                success_count += 1
-            else:
-                failed_count += 1
+                if status_value == "success":
+                    success_count += 1
+                else:
+                    failed_count += 1
 
-            results.append(EvaluationResultResponse.model_validate(result))
+                results.append(EvaluationResultResponse.model_validate(result))
 
         return EvaluationRunResponse(
             run_no=run_no,

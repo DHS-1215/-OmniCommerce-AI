@@ -22,6 +22,7 @@ from app.models.evaluation import EvaluationCase
 from app.schemas.agent import CustomerServiceChatRequest
 from app.schemas.operation_copilot import OperationCopilotChatRequest
 from app.schemas.shopping_guide import ShoppingGuideChatRequest
+from app.tools.evaluation_policy import evaluation_scope
 
 
 def _model_to_jsonable(value: Any) -> Any:
@@ -49,6 +50,7 @@ class AgentEvaluator:
     def __init__(self) -> None:
         self.metric_calculator = EvaluationMetricCalculator()
 
+    @evaluation_scope
     async def run_case(
             self,
             db: AsyncSession,

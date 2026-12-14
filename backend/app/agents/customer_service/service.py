@@ -34,6 +34,7 @@ from app.tools.knowledge_tools import KnowledgeTools
 from app.tools.order_tools import OrderTools
 from app.tools.product_tools import ProductTools
 from app.tools.ticket_tools import TicketTools
+from app.tools.evaluation_policy import evaluation_tools
 
 
 class CustomerServiceAgentService:
@@ -88,6 +89,12 @@ class CustomerServiceAgentService:
             db=self.db,
             knowledge_service=KnowledgeService(),
         )
+
+        product_tools = evaluation_tools(product_tools)
+        order_tools = evaluation_tools(order_tools)
+        aftersale_tools = evaluation_tools(aftersale_tools)
+        ticket_tools = evaluation_tools(ticket_tools)
+        knowledge_tools = evaluation_tools(knowledge_tools)
 
         workflow = build_customer_service_workflow(
             db=self.db,

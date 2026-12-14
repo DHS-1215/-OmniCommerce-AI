@@ -18,6 +18,7 @@ from collections.abc import Awaitable, Callable
 from app.llm.schemas import ChatRequest, LLMMessage
 from app.schemas.prompt import PromptRenderRequest
 from app.agents.prompt_read import render_agent_prompt
+from app.tools.evaluation_policy import tool_allowed
 
 from app.agents.customer_service.policies import (
     is_high_risk_message,
@@ -662,6 +663,17 @@ async def finalize_task_node(
     if task is None:
         raise AgentAuditError("Agent task not found for terminal audit")
 
+    tool_results = state.get("tool_results") or []
+    committed = [item.get("tool_name") for item in tool_results
+                 if item.get("business_result") == "committed"]
+    failed = [item.get("tool_name") for item in tool_results if not item.get("success")]
+    if committed and failed:
+        state["metadata"] = {**(state.get("metadata") or {}),
+                             "business_result": "partial_success",
+                             "committed_tools": committed, "failed_tools": failed}
+        state["error_code"] = state.get("error_code") or "AGENT_PARTIAL_SUCCESS"
+        state["error_message"] = state.get("error_message") or "部分业务操作已提交，其他操作失败"
+
     try:
         if state.get("error_code") or state.get("error_message"):
             await agent_task_service.mark_failed(
@@ -739,6 +751,9 @@ async def call_tool_with_log(
     if not state.get("agent_task_id"):
         raise ValueError("agent_task_id is required before calling tools")
 
+    if not tool_allowed(tool_name):
+        return ToolResult.fail(tool_name, "EVALUATION_TOOL_FORBIDDEN", "Evaluation tool is not permitted")
+
     start = time.perf_counter()
 
     write_tools = {"create_aftersale_ticket": 30, "create_customer_service_ticket": 40}
@@ -800,6 +815,7 @@ async def call_tool_with_log(
             "error_code": result.error_code,
             "error_message": result.error_message,
             "latency_ms": latency_ms,
+            "business_result": "committed" if audit_step is not None and result.success else None,
         }
     )
     state["tool_results"] = tool_results

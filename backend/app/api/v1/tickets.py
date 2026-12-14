@@ -88,10 +88,8 @@ async def create_customer_service_ticket(
     """
 
     ensure_tenant_allowed(payload.tenant_id, current_user)
-    data = await ticket_service.create_ticket(
-        db,
-        request=payload,
-    )
+    async with db.begin():
+        data = await ticket_service.create_ticket(db, request=payload)
     return success_response(
         data=to_response_data(data),
         message="created",

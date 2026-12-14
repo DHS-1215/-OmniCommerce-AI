@@ -90,10 +90,8 @@ async def create_after_sale_ticket(
     """
 
     ensure_tenant_allowed(payload.tenant_id, current_user)
-    data = await aftersale_service.create_after_sale_ticket(
-        db,
-        request=payload,
-    )
+    async with db.begin():
+        data = await aftersale_service.create_after_sale_ticket(db, request=payload)
     return success_response(
         data=to_response_data(data),
         message="created",

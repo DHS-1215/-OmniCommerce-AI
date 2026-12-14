@@ -7,6 +7,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.exceptions import BaseAppException
 from app.schemas.ticket import CustomerServiceTicketCreateRequest
 from app.services.ticket_service import CustomerServiceTicketService
+from app.db.session import AsyncSessionLocal
+from app.tools.evaluation_policy import tool_allowed
 from app.tools.base import (
     ToolResult,
     business_error_result,
@@ -91,11 +93,14 @@ class TicketTools:
     ) -> ToolResult:
         tool_name = "create_customer_service_ticket"
 
+        if not tool_allowed(tool_name):
+            return ToolResult.fail(tool_name, "EVALUATION_TOOL_FORBIDDEN", "Evaluation tool is not permitted")
+
         try:
-            result = await self.ticket_service.create_ticket(
-                self.db,
-                request=payload,
-            )
+            async with AsyncSessionLocal() as session:
+                session.info.update(self.db.info)
+                async with session.begin():
+                    result = await self.ticket_service.create_ticket(session, request=payload)
             return ToolResult.ok(
                 tool_name=tool_name,
                 data=to_plain_data(result),

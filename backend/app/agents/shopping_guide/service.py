@@ -14,6 +14,7 @@ from app.tools.recommendation_tools import RecommendationTools
 from app.llm.gateway import build_model_gateway
 from app.services.model_call_log_service import ModelCallLogService
 from app.services.knowledge_service import KnowledgeService
+from app.tools.evaluation_policy import evaluation_tools
 
 
 class ShoppingGuideAgentService:
@@ -23,11 +24,11 @@ class ShoppingGuideAgentService:
         self.recommendation_service = RecommendationService()
         self.knowledge_service = KnowledgeService()
 
-        self.recommendation_tools = RecommendationTools(
+        self.recommendation_tools = evaluation_tools(RecommendationTools(
             db=db,
             recommendation_service=self.recommendation_service,
             knowledge_service=self.knowledge_service,
-        )
+        ))
 
         self.prompt_service = PromptService()
 

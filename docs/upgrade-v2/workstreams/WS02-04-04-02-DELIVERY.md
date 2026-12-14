@@ -1,0 +1,54 @@
+# WS02-04-04-02 Tool 业务事务和 Evaluation Case 事务
+
+状态：PENDING_REVIEW。基线 Parent：`4188b8c5a5b8a4409050111999d23c5aa8d745d8`。本报告所在提交的 SHA 以 Git 记录为准。未执行真实 PostgreSQL 验证。
+
+## 事务合同
+
+- 客服工单、售后 Service 只执行查询和 Repository flush，不提交、回滚或关闭调用方 Session。两个 HTTP 创建入口各自拥有请求事务；两个写 Tool 各自以现有 Case-aware `AsyncSessionLocal` 创建事务，提交后才返回成功，并将调用方 `Session.info` 的认证上下文复制到独立 Session。
+- Agent Task、Step、Tool 审计仍使用现有独立日志事务；写 Tool 成功后审计失败仍抛出 `AGENT_AUDIT_PERSISTENCE_FAILED` 和 `business_result=committed`。先前写 Tool 已提交而后续 Tool 失败时，客服终态记录失败并在 metadata 中列出已提交和失败工具。
+- Evaluation 以每个 Case 的独立 Session 执行评测并提交其结果；后续 Case 的失败或结果提交失败不应回滚先前 Case。关键 Agent 审计异常向上传播。原 Case 加载的业务 Session 不由新增代码提交或回滚。
+
+## Evaluation 副作用分类
+
+服务端 `ContextVar` 作用于一次 Agent Evaluation，工具实例以方法白名单约束；未知类或方法默认拒绝。客户端字段、metadata、提示词和工具参数不控制该上下文。写工单、写售后无条件拒绝；**本轮不提供真实写工具测试开关**，因此即使 `APP_ENV=test` 或缺失 Case 身份也不能放行。无需配置测试租户来开启写入。
+
+已检查 Agent 注册和调用入口：
+
+| Agent / Tool | Evaluation 可调用方法 | 拒绝 |
+| --- | --- | --- |
+| 客服 ProductTools | list_products、get_product_detail、list_product_skus、get_sku_detail、list_product_reviews | 未分类方法 |
+| 客服 OrderTools | list_orders、get_order_detail | 未分类方法 |
+| 客服 AftersaleTools | list_aftersales、get_aftersale_detail | create_aftersale_ticket、未分类方法 |
+| 客服 TicketTools | list_tickets、get_ticket_detail | create_customer_service_ticket、未分类方法 |
+| 客服 KnowledgeTools | search_knowledge、ask_policy | 未分类方法 |
+| 导购 RecommendationTools | parse_user_need、recall_product_candidates、compare_product_skus、ask_shopping_knowledge | 未分类方法 |
+| 运营 BITools | list_metrics、get_metric_definition、build_metric_query、guard_sql | execute_readonly_sql、未分类方法 |
+
+运营 SQL 执行虽名为只读，但现有 SQL Guard 依赖文本匹配，不能证明任意 SQL 无副作用，因此 Evaluation 不执行它；这可能使依赖真实 BI 查询的运营评测无法得到原有结果。非 Evaluation 的运营业务不受此策略影响。
+
+## 测试与证据
+
+本轮无数据库联合回归：**169 通过、0 失败、0 跳过**，1 个 Starlette 弃用警告。测试使用内存 Session、Repository、模型或外部服务替身，不是 PostgreSQL 验证。一次新增测试首次执行因错误引用 EvaluationService 的实例而失败，改为替换 API 中使用的类方法后重跑通过。上轮审计测试的 Session 替身缺少 `info` 已修复。
+
+| 验收 | 测试证据 |
+| --- | --- |
+| T01–T05 | 两个真实 Tool→Service 调用均以事务和 Repository 替身验证；先成功后失败的两种顺序保留第一个提交；客服终态标识部分成功；直接 Service 不提交或回滚调用方。 |
+| T06 | 既有独立审计替身测试验证结果审计失败时抛出 committed 标记。 |
+| T07–T08 | Case 独立 Session 替身验证后续 Case 失败及结果提交失败；此前提交保留且失败向外传播。 |
+| T09–T12 | 写工具与未知方法拒绝、HTTP 额外字段和恶意 Prompt 不开启权限；无 Case 的 test 环境仍拒绝。没有放行真实写入的配置。 |
+| T13–T16 | 关键审计异常、ModelCallLog、Case-aware 工厂、认证、RBAC、ACL 回归通过；Tool Session 替身检查相同 `AuthorizationContext` 身份和租户。 |
+
+compileall 在系统临时缓存目录执行；`git diff --check` 通过。历史 5 个已跟踪修改和 71 个未跟踪文件受保护，本提交只包含本任务文件。
+
+## 修改文件和调用链
+
+`backend/app/services/{ticket_service,aftersale_service,evaluation_service}.py`、`backend/app/api/v1/{tickets,aftersales}.py`、`backend/app/tools/{ticket_tools,aftersale_tools,evaluation_policy}.py`、`backend/app/evaluations/agent_eval.py`、三个 Agent Service、客服 Agent 节点；相关测试为 `test_agent_log_isolation.py`、`test_tool_transaction_contract.py`、`test_evaluation_case_transaction.py`、`test_write_tool_transactions.py`、`test_evaluation_tool_policy.py`。
+
+写入链为 API → 请求事务 → Service → Repository，或 Agent → Tool 独立事务 → Service → Repository → 提交 → 独立审计。评测链为 Evaluation → Case 独立 Session → Agent / 只读 Tool → 独立结果提交；Agent 日志继续独立。
+
+## 未验证和遗留风险
+
+- 连接池资源竞争 P1 保留：业务 Session 和独立日志 Session 共享有限连接池。不能以替身测试宣称关闭。
+- PostgreSQL 真实提交、失败回滚、外键可见性、并发和 Case 清理均 NOT VERIFIED，须另行授权专属 WS-01 Case 后验收。
+- 原 Session 的 Case 加载查询可能在 Agent 执行期间持有连接；本任务没有扩大到连接池或 Evaluation 调度架构。
+- 真实模型与外部服务未测试；测试没有调用真实模型 API、PostgreSQL、Docker 或迁移。
