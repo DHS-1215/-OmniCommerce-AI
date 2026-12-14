@@ -32,6 +32,9 @@ async def create_agent_task_node(state: ShoppingGuideState) -> ShoppingGuideStat
 
     agent_task_service = state["runtime"].get("agent_task_service")
 
+    if agent_task_service is None:
+        raise AgentAuditError("Agent task service is required")
+
     agent_task_id = None
     agent_task_no = None
 
@@ -54,7 +57,10 @@ async def create_agent_task_node(state: ShoppingGuideState) -> ShoppingGuideStat
         except AgentAuditError:
             raise
         except Exception as exc:
-            metadata["agent_task_log_error"] = str(exc)
+            raise AgentAuditError("Agent task creation failed") from exc
+
+    if not agent_task_id:
+        raise AgentAuditError("Agent task creation did not return an ID")
 
     state["agent_task_id"] = agent_task_id
     state["agent_task_no"] = agent_task_no
@@ -459,6 +465,11 @@ async def finalize_task_node(state: ShoppingGuideState) -> ShoppingGuideState:
     agent_task_service = state["runtime"].get("agent_task_service")
     task = state["runtime"].get("agent_task")
 
+    if not state.get("agent_task_id"):
+        raise AgentAuditError("Agent task ID is required for terminal audit")
+    if agent_task_service is None or task is None or getattr(task, "id", None) != state["agent_task_id"]:
+        raise AgentAuditError("Agent task is required for terminal audit")
+
     status = "success"
     if state.get("error_code"):
         status = "failed"
@@ -482,9 +493,7 @@ async def finalize_task_node(state: ShoppingGuideState) -> ShoppingGuideState:
         except AgentAuditError:
             raise
         except Exception as exc:
-            metadata = dict(state.get("metadata") or {})
-            metadata["finalize_task_log_error"] = str(exc)
-            state["metadata"] = metadata
+            raise AgentAuditError("Agent task terminal audit failed") from exc
 
     await _log_step(
         state,

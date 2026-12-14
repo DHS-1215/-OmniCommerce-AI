@@ -550,15 +550,23 @@ async def create_agent_task_node(
 ) -> CustomerServiceAgentState:
     """创建 Agent 任务记录。"""
 
-    task = await agent_task_service.create_task(
-        tenant_id=state["tenant_id"],
-        agent_type="customer_service",
-        session_id=state["session_id"],
-        input_summary=_state_summary(state),
-        request_id=state.get("request_id"),
-        user_id=state.get("user_id"),
-        intent=state.get("intent"),
-    )
+    try:
+        task = await agent_task_service.create_task(
+            tenant_id=state["tenant_id"],
+            agent_type="customer_service",
+            session_id=state["session_id"],
+            input_summary=_state_summary(state),
+            request_id=state.get("request_id"),
+            user_id=state.get("user_id"),
+            intent=state.get("intent"),
+        )
+    except AgentAuditError:
+        raise
+    except Exception as exc:
+        raise AgentAuditError("Agent task creation failed") from exc
+
+    if task is None or not getattr(task, "id", None):
+        raise AgentAuditError("Agent task creation did not return an ID")
 
     state["agent_task_id"] = task.id
     state["metadata"] = {
@@ -639,42 +647,45 @@ async def finalize_task_node(
 
     agent_task_id = state.get("agent_task_id")
     if not agent_task_id:
-        return state
+        raise AgentAuditError("Agent task ID is required for terminal audit")
 
-    task = await agent_task_service.get_by_id(
-        tenant_id=state["tenant_id"],
-        task_id=agent_task_id,
-    )
+    try:
+        task = await agent_task_service.get_by_id(
+            tenant_id=state["tenant_id"],
+            task_id=agent_task_id,
+        )
+    except AgentAuditError:
+        raise
+    except Exception as exc:
+        raise AgentAuditError("Agent task lookup failed") from exc
     if task is None:
-        state["metadata"] = {
-            **(state.get("metadata") or {}),
-            "finalize_error": "agent_task_not_found",
-        }
-        return state
+        raise AgentAuditError("Agent task not found for terminal audit")
 
-    if state.get("error_code") or state.get("error_message"):
-        await agent_task_service.mark_failed(
-            task=task,
-            error_message=state.get("error_message") or state.get("error_code"),
-            intent=state.get("intent"),
-        )
-        return state
-
-    if state.get("handoff_required"):
-        await agent_task_service.mark_handoff_required(
-            task=task,
-            reason=state.get("handoff_reason") or "需要人工客服处理",
-            intent=state.get("intent"),
-            output_summary=state.get("answer"),
-        )
-        return state
-
-    await agent_task_service.mark_success(
-        task=task,
-        output_summary=state.get("answer"),
-        intent=state.get("intent"),
-        handoff_required=False,
-    )
+    try:
+        if state.get("error_code") or state.get("error_message"):
+            await agent_task_service.mark_failed(
+                task=task,
+                error_message=state.get("error_message") or state.get("error_code"),
+                intent=state.get("intent"),
+            )
+        elif state.get("handoff_required"):
+            await agent_task_service.mark_handoff_required(
+                task=task,
+                reason=state.get("handoff_reason") or "需要人工客服处理",
+                intent=state.get("intent"),
+                output_summary=state.get("answer"),
+            )
+        else:
+            await agent_task_service.mark_success(
+                task=task,
+                output_summary=state.get("answer"),
+                intent=state.get("intent"),
+                handoff_required=False,
+            )
+    except AgentAuditError:
+        raise
+    except Exception as exc:
+        raise AgentAuditError("Agent task terminal audit failed") from exc
     return state
 
 
