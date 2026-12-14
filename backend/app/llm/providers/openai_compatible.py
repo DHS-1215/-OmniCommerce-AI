@@ -9,10 +9,13 @@ IDE       :PyCharm
 # 每次解决问题，我都在成长，不要着急，不要气馁！
 import asyncio
 import json
+import logging
 import time
 from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from typing import Any
 
+import anyio
 import httpx
 
 from app.core.config import Settings, get_settings
@@ -25,6 +28,25 @@ from app.llm.schemas import (
     EmbeddingResponse,
     TokenUsage,
 )
+
+logger = logging.getLogger(__name__)
+
+
+@asynccontextmanager
+async def _preserve_stream_error(manager, resource_name):
+    resource = await manager.__aenter__()
+    try:
+        yield resource
+    except BaseException as original:
+        try:
+            with anyio.CancelScope(shield=True):
+                await manager.__aexit__(type(original), original, original.__traceback__)
+        except BaseException:
+            logger.exception("Failed to close model HTTP %s", resource_name)
+        raise
+    else:
+        with anyio.CancelScope(shield=True):
+            await manager.__aexit__(None, None, None)
 
 
 class OpenAICompatibleProvider(BaseModelProvider):
@@ -285,13 +307,13 @@ class OpenAICompatibleProvider(BaseModelProvider):
             payload.update(request.extra_body)
 
         try:
-            async with httpx.AsyncClient(timeout=self.timeout_seconds) as client:
-                async with client.stream(
+            async with _preserve_stream_error(httpx.AsyncClient(timeout=self.timeout_seconds), "client") as client:
+                async with _preserve_stream_error(client.stream(
                         "POST",
                         f"{self.base_url}/chat/completions",
                         headers=self._headers(),
                         json=payload,
-                ) as response:
+                ), "stream") as response:
                     if response.status_code in {400, 401, 403}:
                         raise self._build_http_exception(response)
 
