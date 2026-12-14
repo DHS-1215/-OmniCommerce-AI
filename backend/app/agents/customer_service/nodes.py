@@ -17,6 +17,7 @@ from collections.abc import Awaitable, Callable
 
 from app.llm.schemas import ChatRequest, LLMMessage
 from app.schemas.prompt import PromptRenderRequest
+from app.agents.prompt_read import render_agent_prompt
 
 from app.agents.customer_service.policies import (
     is_high_risk_message,
@@ -379,8 +380,8 @@ async def identify_intent_node(
     extracted_entities = extract_entities(message)
 
     try:
-        rendered_prompt = await prompt_service.render_prompt(
-            db,
+        rendered_prompt = await render_agent_prompt(
+            prompt_service, db,
             payload=PromptRenderRequest(
                 tenant_id=state["tenant_id"],
                 scene="customer_service_intent",
@@ -2030,8 +2031,8 @@ async def generate_answer_node(
             "metadata": metadata,
         }
 
-        rendered_prompt = await prompt_service.render_prompt(
-            db,
+        rendered_prompt = await render_agent_prompt(
+            prompt_service, db,
             payload=PromptRenderRequest(
                 tenant_id=state["tenant_id"],
                 scene="customer_service_answer",

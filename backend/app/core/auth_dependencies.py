@@ -21,7 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import get_settings
 from app.core.exceptions import ForbiddenException, UnauthorizedException
 from app.core.security import decode_access_token
-from app.db.session import get_db_session
+from app.db.session import AsyncSessionLocal
 from app.services.auth_service import AuthService
 
 bearer_scheme = HTTPBearer(auto_error=False)
@@ -101,7 +101,6 @@ async def _load_user_from_credentials(
 async def get_current_user(
         request: Request,
         credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
-        session: AsyncSession = Depends(get_db_session),
 ) -> CurrentUser | None:
     """
     兼容型 current_user。
@@ -118,17 +117,15 @@ async def get_current_user(
             raise UnauthorizedException("Missing bearer token")
         return None
 
-    return await _load_user_from_credentials(
-        request=request,
-        credentials=credentials,
-        session=session,
-    )
+    async with AsyncSessionLocal() as session:
+        return await _load_user_from_credentials(
+            request=request, credentials=credentials, session=session,
+        )
 
 
 async def require_current_user(
         request: Request,
         credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
-        session: AsyncSession = Depends(get_db_session),
 ) -> CurrentUser:
     """
     强制认证型 current_user。
@@ -139,11 +136,12 @@ async def require_current_user(
     if credentials is None:
         raise UnauthorizedException("Missing bearer token")
 
-    return await _load_user_from_credentials(
-        request=request,
-        credentials=credentials,
-        session=session,
-    )
+    # Authentication is read-only and owns its session; release its connection
+    # before the request's business session or an independent audit log is used.
+    async with AsyncSessionLocal() as session:
+        return await _load_user_from_credentials(
+            request=request, credentials=credentials, session=session,
+        )
 
 
 async def get_current_tenant_id(

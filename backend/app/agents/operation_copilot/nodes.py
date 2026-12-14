@@ -16,6 +16,7 @@ from app.agents.operation_copilot.state import OperationCopilotState
 from app.llm.schemas import ChatRequest, LLMMessage
 from app.services.agent_log_transaction import AgentAuditError
 from app.schemas.prompt import PromptRenderRequest
+from app.agents.prompt_read import render_agent_prompt
 from app.tools.base import tool_result_to_log_summary
 
 logger = logging.getLogger(__name__)
@@ -322,8 +323,8 @@ async def generate_answer_node(state: OperationCopilotState) -> OperationCopilot
         and query_result
     ):
         try:
-            rendered = await prompt_service.render_prompt(
-                db,
+            rendered = await render_agent_prompt(
+                prompt_service, db,
                 payload=PromptRenderRequest(
                     tenant_id=state["tenant_id"],
                     scene="operation_report_generation",

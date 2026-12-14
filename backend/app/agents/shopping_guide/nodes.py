@@ -18,6 +18,7 @@ from app.agents.shopping_guide.state import ShoppingGuideState
 from app.tools.base import tool_result_to_log_summary
 
 from app.schemas.prompt import PromptRenderRequest
+from app.agents.prompt_read import render_agent_prompt
 from app.llm.schemas import ChatRequest, LLMMessage
 from app.services.agent_log_transaction import AgentAuditError
 
@@ -377,8 +378,8 @@ async def generate_recommendation_node(state: ShoppingGuideState) -> ShoppingGui
     # LLM 只允许润色话术，不允许修改 recommendations / product_no / sku_no / price / stock。
     if prompt_service is not None and model_gateway is not None:
         try:
-            rendered = await prompt_service.render_prompt(
-                db,
+            rendered = await render_agent_prompt(
+                prompt_service, db,
                 payload=PromptRenderRequest(
                     tenant_id=state["tenant_id"],
                     scene="shopping_guide_recommendation",
