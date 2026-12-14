@@ -5,6 +5,7 @@ import pytest
 
 from app.llm.providers.openai_compatible import OpenAICompatibleProvider
 from app.llm.schemas import ChatRequest, LLMMessage
+from app.llm.stream_cleanup import closing_stream
 
 
 @pytest.fixture
@@ -12,8 +13,18 @@ def anyio_backend():
     return "asyncio"
 
 
-def make_stream(monkeypatch, *, source_error=None, stream_error=None, client_error=None, blocked=None):
+def make_stream(monkeypatch, *, source_error=None, stream_error=None, client_error=None, blocked=None, gates=None):
     events = []
+
+    async def exit_gate(name):
+        if gates is not None:
+            gates['_tasks'].append(asyncio.current_task())
+        if gates is not None and name in gates:
+            gate = gates[name]
+            gate['task'] = asyncio.current_task()
+            gate['entered'].set()
+            await gate['release'].wait()
+            gate['finished'] = True
 
     class Response:
         status_code = 200
@@ -26,6 +37,7 @@ def make_stream(monkeypatch, *, source_error=None, stream_error=None, client_err
 
         async def __aexit__(self, kind, value, traceback):
             events.append(("stream", value))
+            await exit_gate('stream')
             if stream_error:
                 raise stream_error
 
@@ -47,6 +59,7 @@ def make_stream(monkeypatch, *, source_error=None, stream_error=None, client_err
 
         async def __aexit__(self, kind, value, traceback):
             events.append(("client", value))
+            await exit_gate('client')
             if client_error:
                 raise client_error
 
@@ -58,6 +71,63 @@ def make_stream(monkeypatch, *, source_error=None, stream_error=None, client_err
     provider._headers = lambda: {}
     request = ChatRequest(tenant_id=uuid4(), messages=[LLMMessage(role="user", content="test")])
     return provider.stream_chat(request), events
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("resource,model_error,cancels,failures", [
+    ("stream", False, 1, ()),
+    ("client", False, 1, ()),
+    ("stream", True, 1, ()),
+    ("client", True, 1, ()),
+    ("stream", False, 2, ()),
+    ("stream", False, 1, ("stream",)),
+    ("client", False, 1, ("client",)),
+    ("stream", True, 1, ("stream",)),
+    ("client", True, 1, ("client",)),
+    ("stream", True, 1, ("stream", "client")),
+])
+async def test_cancel_during_context_exit_waits_for_all_cleanup(
+        monkeypatch, caplog, resource, model_error, cancels, failures):
+    original = ValueError("original model error") if model_error else None
+    gate = {"entered": asyncio.Event(), "release": asyncio.Event(), "finished": False}
+    gates = {resource: gate, '_tasks': []}
+    stream, events = make_stream(
+        monkeypatch, source_error=original, gates=gates,
+        stream_error=RuntimeError("stream cleanup") if "stream" in failures else None,
+        client_error=RuntimeError("client cleanup") if "client" in failures else None,
+    )
+
+    async def consume():
+        return [item async for item in stream]
+
+    task = asyncio.create_task(consume())
+    try:
+        await asyncio.wait_for(gate["entered"].wait(), 5)
+        for _ in range(cancels):
+            task.cancel()
+            await asyncio.sleep(0)
+        assert not task.done() and not gate["task"].done()
+        gate["release"].set()
+        with pytest.raises(asyncio.CancelledError) as caught:
+            await asyncio.wait_for(task, 5)
+        assert gate["finished"] and gate["task"].done()
+        assert [name for name, _ in events] == ["stream", "client"]
+        assert len(gates['_tasks']) == 2 and all(t.done() for t in gates['_tasks'])
+        await asyncio.gather(*gates['_tasks'], return_exceptions=True)
+        if original:
+            cause = caught.value
+            seen = set()
+            while cause is not None and id(cause) not in seen and cause is not original:
+                seen.add(id(cause))
+                cause = cause.__cause__ or cause.__context__
+            assert cause is original
+        for failure in failures:
+            assert f"Failed to close model HTTP {failure}" in caplog.text
+    finally:
+        gate["release"].set()
+        if not task.done():
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
 
 
 @pytest.mark.anyio
@@ -123,3 +193,40 @@ async def test_normal_and_repeated_close(monkeypatch):
     await stream.aclose()
     await stream.aclose()
     assert events == [("stream", None), ("client", None)]
+
+
+@pytest.mark.anyio
+async def test_outer_generator_close_waits_after_repeated_cancel():
+    entered, release = asyncio.Event(), asyncio.Event()
+    original = ValueError("original")
+    close_task = None
+
+    class Stream:
+        async def aclose(self):
+            nonlocal close_task
+            close_task = asyncio.current_task()
+            entered.set()
+            await release.wait()
+
+    async def consume():
+        async with closing_stream(Stream()):
+            raise original
+
+    task = asyncio.create_task(consume())
+    try:
+        await asyncio.wait_for(entered.wait(), 5)
+        for _ in range(2):
+            task.cancel()
+            await asyncio.sleep(0)
+        assert not task.done() and not close_task.done()
+        release.set()
+        with pytest.raises(asyncio.CancelledError) as caught:
+            await asyncio.wait_for(task, 5)
+        assert caught.value.__cause__ is original
+        assert close_task.done()
+        await close_task
+    finally:
+        release.set()
+        if not task.done():
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)

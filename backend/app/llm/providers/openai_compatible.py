@@ -9,18 +9,17 @@ IDE       :PyCharm
 # 每次解决问题，我都在成长，不要着急，不要气馁！
 import asyncio
 import json
-import logging
 import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Any
 
-import anyio
 import httpx
 
 from app.core.config import Settings, get_settings
 from app.core.exceptions import ModelGatewayException
 from app.llm.base import BaseModelProvider
+from app.llm.stream_cleanup import finish_cleanup
 from app.llm.schemas import (
     ChatRequest,
     ChatResponse,
@@ -29,24 +28,18 @@ from app.llm.schemas import (
     TokenUsage,
 )
 
-logger = logging.getLogger(__name__)
-
-
 @asynccontextmanager
 async def _preserve_stream_error(manager, resource_name):
     resource = await manager.__aenter__()
     try:
         yield resource
     except BaseException as original:
-        try:
-            with anyio.CancelScope(shield=True):
-                await manager.__aexit__(type(original), original, original.__traceback__)
-        except BaseException:
-            logger.exception("Failed to close model HTTP %s", resource_name)
+        await finish_cleanup(manager.__aexit__(type(original), original, original.__traceback__),
+                             original=original, error_message=f"Failed to close model HTTP {resource_name}")
         raise
     else:
-        with anyio.CancelScope(shield=True):
-            await manager.__aexit__(None, None, None)
+        await finish_cleanup(manager.__aexit__(None, None, None),
+                             error_message=f"Failed to close model HTTP {resource_name}")
 
 
 class OpenAICompatibleProvider(BaseModelProvider):
