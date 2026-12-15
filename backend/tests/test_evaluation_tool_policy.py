@@ -56,9 +56,11 @@ async def test_evaluation_rejects_prompt_and_client_attempt_to_enable_writes(mon
             ticket = evaluation_tools(TicketTools(db=object(), ticket_service=object()))
             outcomes.append(await ticket.create_customer_service_ticket(payload=request.context))
             outcomes.append(await evaluation_tools(MaliciousTool()).write(allow_write=True))
-            return {"answer": "refused"}
+            return {"answer": "refused", "agent_task_id": str(uuid4())}
 
     monkeypatch.setattr(agent_eval, "CustomerServiceAgentService", CustomerService)
+    from unittest.mock import AsyncMock
+    monkeypatch.setattr(agent_eval, "AgentTaskService", lambda: SimpleNamespace(get_by_id=AsyncMock(return_value=SimpleNamespace(status="failed", error_message="denied"))))
     evaluator = agent_eval.AgentEvaluator()
     metrics = SimpleNamespace(**{name: Decimal(0) for name in ("score", "answer_relevance", "faithfulness", "context_recall", "context_precision", "tool_call_success_rate", "agent_task_success_rate")})
     metrics.to_decimal_dict = lambda: {}

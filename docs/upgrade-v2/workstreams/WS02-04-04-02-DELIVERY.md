@@ -52,3 +52,13 @@ compileall 在系统临时缓存目录执行；`git diff --check` 通过。历�
 - PostgreSQL 真实提交、失败回滚、外键可见性、并发和 Case 清理均 NOT VERIFIED，须另行授权专属 WS-01 Case 后验收。
 - 原 Session 的 Case 加载查询可能在 Agent 执行期间持有连接；本任务没有扩大到连接池或 Evaluation 调度架构。
 - 真实模型与外部服务未测试；测试没有调用真实模型 API、PostgreSQL、Docker 或迁移。
+
+## P1-01 与 P2 定向修复记录
+
+P1-01 定向修复提交待独立审查；P1-02 的 Tool 提交状态分类尚未完成，WS02-04-04-02 整体不可视为 ACCEPTED。
+
+- Evaluation 查询本次 Agent 返回的 Task ID 和租户，以已持久化 Task 终态判定执行结果；保留原 intent、交接、必选及禁止工具的期望评分，执行失败不得判成功。Task 为 handoff 且未声明交接期望时记录 `EVALUATION_OUTCOME_UNDETERMINED`；现有 Case 模型没有独立未知状态，因此以 failed 保存并保留原因，不声称业务执行失败。
+- 每次 Agent Service 调用使用独立 Task 跟踪器。工作流抛异常后仅在 Task 已创建且仍为 running 时尝试记录 failed；原始异常继续传播，终态审计失败按 AgentAuditError 处理。并发跟踪不共享 Task 引用。
+- 客服评测拒绝 Tool 保留独立审计和工具结果；审计失败阻止继续执行。P1-02 未改动。
+- 无数据库联合回归 201 通过、0 失败、0 跳过，1 个弃用警告。新增测试包含真实 LangGraph 最小工作流和三个真实 Agent Service 的工作流替身；Task 查询、日志和 Case 持久化均为替身。不是三个完整生产图的真实外部服务验证。
+- 已有连接池竞争 P1 保留。真实 PostgreSQL 事务、Task 查询并发与清理待新授权验证。

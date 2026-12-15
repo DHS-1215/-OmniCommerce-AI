@@ -21,6 +21,7 @@ from app.services.sql_guard_service import SqlGuardService
 from app.services.tool_call_log_service import ToolCallLogService
 from app.tools.bi_tools import BITools
 from app.tools.evaluation_policy import evaluation_tools
+from app.agents.task_tracking import TrackedTaskService, invoke_workflow
 
 
 class OperationCopilotAgentService:
@@ -53,6 +54,7 @@ class OperationCopilotAgentService:
             request: OperationCopilotChatRequest,
             request_id: str | None = None,
     ) -> OperationCopilotChatResponse:
+        tracker = TrackedTaskService(self.agent_task_service)
         initial_state = {
             "tenant_id": request.tenant_id,
             "user_no": request.user_no,
@@ -75,13 +77,13 @@ class OperationCopilotAgentService:
                 "bi_tools": self.bi_tools,
                 "prompt_service": self.prompt_service,
                 "model_gateway": self.model_gateway,
-                "agent_task_service": self.agent_task_service,
+                "agent_task_service": tracker,
                 "step_log_service": self.step_log_service,
                 "tool_call_log_service": self.tool_call_log_service,
             },
         }
 
-        final_state = await self.workflow.ainvoke(initial_state)
+        final_state = await invoke_workflow(self.workflow, initial_state, tracker)
 
         return OperationCopilotChatResponse(
             session_id=request.session_id,

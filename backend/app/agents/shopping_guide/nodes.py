@@ -213,6 +213,9 @@ async def compare_skus_node(state: ShoppingGuideState) -> ShoppingGuideState:
             state["comparisons"] = data.get("comparisons") or []
             if not state.get("recommendations"):
                 state["recommendations"] = data.get("recommendations") or []
+        else:
+            state["error_code"] = state.get("error_code") or result.error_code or "SKU_COMPARISON_FAILED"
+            state["error_message"] = state.get("error_message") or result.error_message or "SKU comparison failed"
 
     await _log_step(
         state,
@@ -325,6 +328,8 @@ async def enrich_shopping_knowledge_node(state: ShoppingGuideState) -> ShoppingG
         state["shopping_knowledge_answer"] = None
         state["knowledge_used"] = False
         metadata["shopping_knowledge_error"] = result.error_message or result.error_code
+        state["error_code"] = state.get("error_code") or result.error_code or "SHOPPING_KNOWLEDGE_FAILED"
+        state["error_message"] = state.get("error_message") or result.error_message or "Knowledge retrieval failed"
 
     state["metadata"] = metadata
 

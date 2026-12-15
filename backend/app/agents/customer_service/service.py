@@ -35,6 +35,7 @@ from app.tools.order_tools import OrderTools
 from app.tools.product_tools import ProductTools
 from app.tools.ticket_tools import TicketTools
 from app.tools.evaluation_policy import evaluation_tools
+from app.agents.task_tracking import TrackedTaskService, invoke_workflow
 
 
 class CustomerServiceAgentService:
@@ -65,7 +66,7 @@ class CustomerServiceAgentService:
         model_call_log_service = ModelCallLogService()
         model_gateway = build_model_gateway(model_call_log_service)
 
-        agent_task_service = AgentTaskService()
+        agent_task_service = TrackedTaskService(AgentTaskService())
         step_log_service = AgentStepLogService()
         tool_call_log_service = ToolCallLogService()
 
@@ -135,7 +136,7 @@ class CustomerServiceAgentService:
             "metadata": {},
         }
 
-        final_state = await workflow.ainvoke(initial_state)
+        final_state = await invoke_workflow(workflow, initial_state, agent_task_service)
 
         return self._build_response(
             request=request,

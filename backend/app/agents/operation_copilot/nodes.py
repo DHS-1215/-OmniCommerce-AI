@@ -372,6 +372,8 @@ async def generate_answer_node(state: OperationCopilotState) -> OperationCopilot
             metadata = dict(state.get("metadata") or {})
             metadata["operation_report_generation_error"] = str(exc)
             state["metadata"] = metadata
+            state["error_code"] = state.get("error_code") or "OPERATION_REPORT_GENERATION_FAILED"
+            state["error_message"] = state.get("error_message") or f"报告生成失败：{type(exc).__name__}"
 
     metadata = dict(state.get("metadata") or {})
     metadata["prompt_template_id"] = str(prompt_template_id) if prompt_template_id else None

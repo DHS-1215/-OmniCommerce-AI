@@ -86,6 +86,31 @@ class Session:
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize("audit_fails", [False, True])
+async def test_denied_tool_is_audited_without_execution(audit_fails):
+    from app.models.agent import ToolCallLog
+    from app.tools.evaluation_policy import evaluation_active
+    store = Store()
+    store.fail = audit_fails
+    operation = AsyncMock()
+    state = {"tenant_id": uuid4(), "agent_task_id": uuid4()}
+    token = evaluation_active.set(True)
+    try:
+        if audit_fails:
+            with pytest.raises(AgentAuditError):
+                await call_tool_with_log(state, tool_call_log_service=ToolCallLogService(session_factory=store.factory), tool_name="create_customer_service_ticket", tool_type="ticket", tool_input={}, tool_func=operation)
+        else:
+            result = await call_tool_with_log(state, tool_call_log_service=ToolCallLogService(session_factory=store.factory), tool_name="create_customer_service_ticket", tool_type="ticket", tool_input={}, tool_func=operation)
+            assert result.error_code == "EVALUATION_TOOL_FORBIDDEN"
+            assert state["tool_results"][0]["error_code"] == result.error_code
+            log = next(value for (model, _), value in store.rows.items() if model is ToolCallLog)
+            assert log.status == "failed" and "EVALUATION_TOOL_FORBIDDEN" in log.output_summary
+    finally:
+        evaluation_active.reset(token)
+    operation.assert_not_awaited()
+
+
+@pytest.mark.anyio
 async def test_agent_logs_commit_independently_and_close():
     store = Store()
     business = Session(store)

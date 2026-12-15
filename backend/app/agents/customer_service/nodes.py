@@ -751,14 +751,13 @@ async def call_tool_with_log(
     if not state.get("agent_task_id"):
         raise ValueError("agent_task_id is required before calling tools")
 
-    if not tool_allowed(tool_name):
-        return ToolResult.fail(tool_name, "EVALUATION_TOOL_FORBIDDEN", "Evaluation tool is not permitted")
+    allowed = tool_allowed(tool_name)
 
     start = time.perf_counter()
 
     write_tools = {"create_aftersale_ticket": 30, "create_customer_service_ticket": 40}
     audit_step = None
-    if tool_name in write_tools:
+    if allowed and tool_name in write_tools:
         audit_step = await AgentStepLogService(
             session_factory=tool_call_log_service.session_factory
         ).create_step(tenant_id=state["tenant_id"], agent_task_id=state["agent_task_id"],
@@ -767,7 +766,8 @@ async def call_tool_with_log(
                       request_id=state.get("request_id"), status="running")
 
     try:
-        result = await tool_func()
+        result = (await tool_func() if allowed else ToolResult.fail(
+            tool_name, "EVALUATION_TOOL_FORBIDDEN", "Evaluation tool is not permitted"))
     except AgentAuditError:
         raise
     except Exception as exc:

@@ -15,6 +15,7 @@ from app.llm.gateway import build_model_gateway
 from app.services.model_call_log_service import ModelCallLogService
 from app.services.knowledge_service import KnowledgeService
 from app.tools.evaluation_policy import evaluation_tools
+from app.agents.task_tracking import TrackedTaskService, invoke_workflow
 
 
 class ShoppingGuideAgentService:
@@ -47,6 +48,7 @@ class ShoppingGuideAgentService:
             request: ShoppingGuideChatRequest,
             request_id: str | None = None,
     ) -> ShoppingGuideChatResponse:
+        tracker = TrackedTaskService(self.agent_task_service)
         initial_state = {
             "tenant_id": request.tenant_id,
             "user_no": request.user_no,
@@ -67,13 +69,13 @@ class ShoppingGuideAgentService:
                 "recommendation_tools": self.recommendation_tools,
                 "prompt_service": self.prompt_service,
                 "model_gateway": self.model_gateway,
-                "agent_task_service": self.agent_task_service,
+                "agent_task_service": tracker,
                 "step_log_service": self.step_log_service,
                 "tool_call_log_service": self.tool_call_log_service,
             },
         }
 
-        final_state = await self.workflow.ainvoke(initial_state)
+        final_state = await invoke_workflow(self.workflow, initial_state, tracker)
 
         return ShoppingGuideChatResponse(
             session_id=request.session_id,
