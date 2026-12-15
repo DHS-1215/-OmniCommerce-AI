@@ -220,3 +220,30 @@ async def test_comparison_queries_full_target_aggregates_without_detail_limit():
         assert item["success_rate"] == raw["success_count"] / item["evaluated_count"]
     assert len(statements) == 2
     assert all("EVALUATION/_OUTCOME/_UNDETERMINED" in sql and "skipped" in sql for sql in statements)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("summaries,expected", [
+    ([], None),
+    ([("skipped", None, 0, 0, 0, 3)], None),
+    ([("undetermined", None, 0, 0, 2, 0)], None),
+    ([("null_score", None, 1, 1, 0, 0)], None),
+    ([("none_a", None, 0, 0, 2, 0), ("valid", Decimal("0.4"), 1, 0, 0, 0), ("none_b", None, 0, 0, 0, 1)], "valid"),
+    ([("low", Decimal("0.2"), 1, 0, 0, 0), ("high", Decimal("0.9"), 1, 0, 0, 0)], "high"),
+    ([("first", Decimal("0.5"), 1, 0, 0, 0), ("second", Decimal("0.5"), 1, 0, 0, 0)], "first"),
+    ([("none", None, 0, 0, 0, 1), ("negative", Decimal("-2"), 1, 0, 0, 0)], "negative"),
+])
+async def test_best_target_requires_score_and_preserves_order(summaries, expected):
+    service = EvaluationService()
+    by_id = {}
+    for target, score, success, failed, undetermined, skipped in summaries:
+        evaluated = success + failed
+        by_id[target] = {"total": evaluated + undetermined + skipped, "attempted_count": evaluated + undetermined,
+                         "evaluated_count": evaluated, "success_count": success, "failed_count": failed,
+                         "undetermined_count": undetermined, "skipped_count": skipped, "avg_score": score}
+    async def summary(db, **kwargs): return by_id[kwargs["target_id"]]
+    service.repository.get_report_summary = AsyncMock(side_effect=summary)
+    result = await service._compare_target_ids(None, tenant_id=uuid4(), target_type="agent",
+        target_ids=[item[0] for item in summaries], run_no=None, metadata_json=None)
+    assert result["best_target_id"] == expected
+    assert len(result["items"]) == len(summaries)

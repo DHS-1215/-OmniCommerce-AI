@@ -651,7 +651,7 @@ class EvaluationService:
             "target_type": target_type,
             "run_no": run_no,
             "items": comparisons,
-            "best_target_id": comparisons[0]["target_id"] if comparisons else None,
+            "best_target_id": next((item["target_id"] for item in comparisons if item["avg_score"] is not None), None),
             "metadata_json": metadata_json or {},
         }
 
