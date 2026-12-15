@@ -62,3 +62,12 @@ P1-01 定向修复提交待独立审查；P1-02 的 Tool 提交状态分类尚�
 - 客服评测拒绝 Tool 保留独立审计和工具结果；审计失败阻止继续执行。P1-02 未改动。
 - 无数据库联合回归 201 通过、0 失败、0 跳过，1 个弃用警告。新增测试包含真实 LangGraph 最小工作流和三个真实 Agent Service 的工作流替身；Task 查询、日志和 Case 持久化均为替身。不是三个完整生产图的真实外部服务验证。
 - 已有连接池竞争 P1 保留。真实 PostgreSQL 事务、Task 查询并发与清理待新授权验证。
+
+## P1-01 二次整改记录
+
+- `total` 保留原始 Case 数；`attempted_count` 等于原始数量，`evaluated_count=success_count+failed_count`，`undetermined_count` 单列。成功率和失败率以 evaluated_count 为分母，分母为零时为 null。单次运行、汇总报告及比较报告均排除无法判定结果；SQL 聚合还排除历史记录中可能已有的零分。
+- handoff 缺少期望的结果仍使用原有 failed 存储状态和 `EVALUATION_OUTCOME_UNDETERMINED` 原因，但综合分和任务成功率保存为 null；不是 Agent 业务执行失败。
+- 本地正式交接文档使用 `expected_tools`，源码兼容历史 `tool_names`；未发现正式 `required_tools` 使用。Agent 评测对 `required_tools` 和未知期望字段明确报错，不静默忽略。`expected_tools` 与 `tool_names` 同时非空且内容冲突时拒绝；类型错误也拒绝。历史数据库内容及仓库外调用方 NOT VERIFIED，需检查后再部署。
+- 无数据库回归 **216 通过、0 失败、0 跳过**。Repository 测试检查 PostgreSQL 方言 SQL 编译及替身结果，不能证明真实数据库执行；运行统计与比较聚合使用 Session/Repository 替身。未连接 PostgreSQL、操作 Docker 或执行迁移。
+- 测试命令（backend 目录，`PYTHONDONTWRITEBYTECODE=1`）：`.venv-ws01/Scripts/python.exe -m pytest -p no:cacheprovider tests/test_evaluation_statistics_contract.py tests/test_evaluation_metrics.py tests/test_agent_workflow_tracking.py tests/test_agent_evaluation_terminal.py tests/test_evaluation_denial_chain.py tests/test_write_tool_transactions.py tests/test_evaluation_tool_policy.py tests/test_evaluation_case_transaction.py tests/test_tool_transaction_contract.py tests/test_agent_connection_lifecycle.py tests/test_agent_log_isolation.py tests/test_agent_terminal_audit.py tests/test_agent_task_mismatch.py tests/test_llm_gateway.py tests/test_model_transaction_unit.py tests/test_ws01_session_factory.py tests/test_sse_lifecycle.py tests/test_provider_stream_cleanup.py tests/test_rbac_dependencies.py tests/test_ws02_route_security.py tests/test_knowledge_acl.py`。
+- Task Tracker 的取消状态 P2、连接池竞争 P1 和 Tool 提交结果分类 P1-02 均未在本轮处理。PENDING_REVIEW 仅表示二次整改待审，不代表整个 WS02-04-04-02 已验收。

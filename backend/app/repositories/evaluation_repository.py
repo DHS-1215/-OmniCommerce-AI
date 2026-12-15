@@ -344,17 +344,23 @@ class EvaluationRepository:
         if target_type:
             conditions.append(EvaluationResult.target_type == target_type)
 
+        undetermined = (EvaluationResult.status == "failed") & func.coalesce(EvaluationResult.error_message, "").startswith("EVALUATION_OUTCOME_UNDETERMINED:", autoescape=True)
+        evaluated = ~undetermined
+        def determined_avg(column):
+            return func.avg(case((evaluated, column), else_=None))
+
         stmt = select(
             func.count(EvaluationResult.id).label("total"),
-            func.sum(case((EvaluationResult.status == "success", 1), else_=0)).label("success_count"),
-            func.sum(case((EvaluationResult.status == "failed", 1), else_=0)).label("failed_count"),
-            func.avg(EvaluationResult.score).label("avg_score"),
-            func.avg(EvaluationResult.answer_relevance).label("avg_answer_relevance"),
-            func.avg(EvaluationResult.faithfulness).label("avg_faithfulness"),
-            func.avg(EvaluationResult.context_recall).label("avg_context_recall"),
-            func.avg(EvaluationResult.context_precision).label("avg_context_precision"),
-            func.avg(EvaluationResult.tool_call_success_rate).label("avg_tool_call_success_rate"),
-            func.avg(EvaluationResult.agent_task_success_rate).label("avg_agent_task_success_rate"),
+            func.sum(case(((EvaluationResult.status == "success") & evaluated, 1), else_=0)).label("success_count"),
+            func.sum(case(((EvaluationResult.status == "failed") & evaluated, 1), else_=0)).label("failed_count"),
+            func.sum(case((undetermined, 1), else_=0)).label("undetermined_count"),
+            determined_avg(EvaluationResult.score).label("avg_score"),
+            determined_avg(EvaluationResult.answer_relevance).label("avg_answer_relevance"),
+            determined_avg(EvaluationResult.faithfulness).label("avg_faithfulness"),
+            determined_avg(EvaluationResult.context_recall).label("avg_context_recall"),
+            determined_avg(EvaluationResult.context_precision).label("avg_context_precision"),
+            determined_avg(EvaluationResult.tool_call_success_rate).label("avg_tool_call_success_rate"),
+            determined_avg(EvaluationResult.agent_task_success_rate).label("avg_agent_task_success_rate"),
         ).where(*conditions)
 
         row = (await db.execute(stmt)).mappings().one()
@@ -363,6 +369,9 @@ class EvaluationRepository:
             "total": int(row["total"] or 0),
             "success_count": int(row["success_count"] or 0),
             "failed_count": int(row["failed_count"] or 0),
+            "undetermined_count": int(row["undetermined_count"] or 0),
+            "attempted_count": int(row["total"] or 0),
+            "evaluated_count": int(row["success_count"] or 0) + int(row["failed_count"] or 0),
             "avg_score": row["avg_score"],
             "avg_answer_relevance": row["avg_answer_relevance"],
             "avg_faithfulness": row["avg_faithfulness"],

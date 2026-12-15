@@ -18,6 +18,26 @@ from decimal import Decimal, ROUND_HALF_UP
 from typing import Any
 
 
+def agent_expectation_tools(expected: dict[str, Any]) -> list[str]:
+    """Parse the documented expected_tools and legacy tool_names contract."""
+    if "required_tools" in expected:
+        raise ValueError("Unsupported Agent expectation field: required_tools; use expected_tools")
+    known = {"intent", "handoff_required", "expected_tools", "tool_names", "forbidden_tools", "answer", "answer_contains", "question"}
+    unknown = set(expected) - known
+    if unknown:
+        raise ValueError(f"Unsupported Agent expectation fields: {', '.join(sorted(unknown))}")
+    parsed = []
+    for key in ("expected_tools", "tool_names", "forbidden_tools"):
+        value = expected.get(key)
+        if value is not None and (not isinstance(value, list) or any(not isinstance(x, str) or not x for x in value)):
+            raise ValueError(f"Invalid Agent expectation field: {key}")
+    for key in ("expected_tools", "tool_names"):
+        if expected.get(key): parsed.append(expected[key])
+    if len(parsed) == 2 and set(parsed[0]) != set(parsed[1]):
+        raise ValueError("Conflicting expected_tools and tool_names")
+    return parsed[0] if parsed else []
+
+
 def clamp_score(value: float | None) -> float | None:
     """将分数限制在 0 到 1 之间。"""
 
@@ -392,11 +412,7 @@ class EvaluationMetricCalculator:
                 is bool(expected_output.get("handoff_required"))
             )
 
-        expected_tools = (
-                expected_output.get("expected_tools")
-                or expected_output.get("tool_names")
-                or []
-        )
+        expected_tools = agent_expectation_tools(expected_output)
         if expected_tools:
             actual_tools = {
                 str(item.get("tool_name"))

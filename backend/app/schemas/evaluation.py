@@ -206,6 +206,11 @@ class EvaluationRunResponse(BaseModel):
     total: int
     success_count: int
     failed_count: int
+    attempted_count: int = 0
+    evaluated_count: int = 0
+    undetermined_count: int = 0
+    success_rate: float | None = None
+    failure_rate: float | None = None
     results: list[EvaluationResultResponse] = Field(default_factory=list)
 
 
@@ -218,6 +223,11 @@ class EvaluationReportResponse(BaseModel):
     total: int
     success_count: int
     failed_count: int
+    attempted_count: int = 0
+    evaluated_count: int = 0
+    undetermined_count: int = 0
+    success_rate: float | None = None
+    failure_rate: float | None = None
     avg_score: Decimal | None = None
     avg_answer_relevance: Decimal | None = None
     avg_faithfulness: Decimal | None = None

@@ -17,7 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.agents.customer_service.service import CustomerServiceAgentService
 from app.agents.operation_copilot.service import OperationCopilotAgentService
 from app.agents.shopping_guide.service import ShoppingGuideAgentService
-from app.evaluations.metrics import EvaluationMetricCalculator, average_non_null
+from app.evaluations.metrics import EvaluationMetricCalculator, average_non_null, agent_expectation_tools
 from app.models.evaluation import EvaluationCase
 from app.schemas.agent import CustomerServiceChatRequest
 from app.schemas.operation_copilot import OperationCopilotChatRequest
@@ -167,15 +167,14 @@ class AgentEvaluator:
         )
         expected = case.expected_output_json or {}
         has_expectations = (expected.get("intent") is not None or "handoff_required" in expected
-                            or bool(expected.get("expected_tools") or expected.get("tool_names")
-                                    or expected.get("forbidden_tools")))
+                            or bool(agent_expectation_tools(expected) or expected.get("forbidden_tools")))
         if failure_message:
             metrics.agent_task_success_rate = 0.0
         elif task.status == "handoff" and "handoff_required" not in expected:
             failure_message = "EVALUATION_OUTCOME_UNDETERMINED: handoff expectation is missing"
             response_data["error_code"] = "EVALUATION_OUTCOME_UNDETERMINED"
             response_data["error_message"] = failure_message
-            metrics.agent_task_success_rate = 0.0
+            metrics.agent_task_success_rate = None
         elif not has_expectations:
             metrics.agent_task_success_rate = 1.0
         elif metrics.agent_task_success_rate is not None and metrics.agent_task_success_rate < 1.0:
@@ -188,6 +187,8 @@ class AgentEvaluator:
             metrics.agent_task_success_rate, metrics.faithfulness,
             metrics.context_recall, metrics.context_precision,
         ])
+        if response_data.get("error_code") == "EVALUATION_OUTCOME_UNDETERMINED":
+            metrics.score = None
 
         metric_values = metrics.to_decimal_dict()
         metric_values["metrics_json"] = {

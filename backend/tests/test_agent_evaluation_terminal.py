@@ -143,4 +143,8 @@ async def test_task_terminal_does_not_override_case_expectations(monkeypatch, te
     case = SimpleNamespace(case_no="1", input_json={"message": "hi"}, metadata_json={}, expected_output_json=expected, reference_context_json={})
     _, values, _, error = await agent_eval.AgentEvaluator().run_case(object(), case=case, tenant_id=uuid4(), agent_type="customer_service")
     assert (error is None) is success
-    if not success: assert float(values["agent_task_success_rate"]) < 1
+    if not success:
+        if terminal == "handoff" and not expected:
+            assert values["agent_task_success_rate"] is None and values["score"] is None
+        else:
+            assert float(values["agent_task_success_rate"]) < 1
