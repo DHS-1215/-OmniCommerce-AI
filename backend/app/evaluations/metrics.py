@@ -22,8 +22,8 @@ def agent_expectation_tools(expected: dict[str, Any]) -> list[str]:
     """Parse the documented expected_tools and legacy tool_names contract."""
     if "required_tools" in expected:
         raise ValueError("Unsupported Agent expectation field: required_tools; use expected_tools")
-    known = {"intent", "handoff_required", "expected_tools", "tool_names", "forbidden_tools", "answer", "answer_contains", "question"}
-    unknown = set(expected) - known
+    known = {"intent", "handoff_required", "expected_tools", "tool_names", "forbidden_tools", "answer", "answer_contains", "question", "metadata", "metadata_json", "extensions"}
+    unknown = {key for key in expected if key not in known and not key.startswith("x_")}
     if unknown:
         raise ValueError(f"Unsupported Agent expectation fields: {', '.join(sorted(unknown))}")
     parsed = []
@@ -260,7 +260,8 @@ class EvaluationMetricCalculator:
         expected_output = expected_output or {}
 
         answer = str(response_data.get("answer") or "")
-        expected_answer_text = flatten_text(expected_output.get("answer") or expected_output)
+        scoring_expected = {k: v for k, v in expected_output.items() if k not in {"metadata", "metadata_json", "extensions"} and not k.startswith("x_")}
+        expected_answer_text = flatten_text(expected_output.get("answer") or scoring_expected)
 
         answer_relevance = overlap_ratio(
             expected=expected_answer_text or str(response_data.get("intent") or ""),

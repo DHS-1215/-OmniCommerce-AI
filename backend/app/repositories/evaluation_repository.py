@@ -333,6 +333,7 @@ class EvaluationRepository:
             tenant_id: UUID,
             run_no: str | None = None,
             target_type: str | None = None,
+            target_id: str | None = None,
     ) -> dict[str, Any]:
         """聚合评测报告摘要。"""
 
@@ -344,8 +345,11 @@ class EvaluationRepository:
         if target_type:
             conditions.append(EvaluationResult.target_type == target_type)
 
+        if target_id is not None:
+            conditions.append(EvaluationResult.target_id == target_id)
+
         undetermined = (EvaluationResult.status == "failed") & func.coalesce(EvaluationResult.error_message, "").startswith("EVALUATION_OUTCOME_UNDETERMINED:", autoescape=True)
-        evaluated = ~undetermined
+        evaluated = (EvaluationResult.status == "success") | ((EvaluationResult.status == "failed") & ~undetermined)
         def determined_avg(column):
             return func.avg(case((evaluated, column), else_=None))
 
@@ -354,6 +358,8 @@ class EvaluationRepository:
             func.sum(case(((EvaluationResult.status == "success") & evaluated, 1), else_=0)).label("success_count"),
             func.sum(case(((EvaluationResult.status == "failed") & evaluated, 1), else_=0)).label("failed_count"),
             func.sum(case((undetermined, 1), else_=0)).label("undetermined_count"),
+            func.sum(case((EvaluationResult.status == "skipped", 1), else_=0)).label("skipped_count"),
+            func.sum(case((~EvaluationResult.status.in_(["success", "failed", "skipped"]), 1), else_=0)).label("unknown_count"),
             determined_avg(EvaluationResult.score).label("avg_score"),
             determined_avg(EvaluationResult.answer_relevance).label("avg_answer_relevance"),
             determined_avg(EvaluationResult.faithfulness).label("avg_faithfulness"),
@@ -365,12 +371,16 @@ class EvaluationRepository:
 
         row = (await db.execute(stmt)).mappings().one()
 
+        if int(row["unknown_count"] or 0):
+            raise ValueError("Unknown evaluation result status")
+
         return {
             "total": int(row["total"] or 0),
             "success_count": int(row["success_count"] or 0),
             "failed_count": int(row["failed_count"] or 0),
             "undetermined_count": int(row["undetermined_count"] or 0),
-            "attempted_count": int(row["total"] or 0),
+            "skipped_count": int(row["skipped_count"] or 0),
+            "attempted_count": int(row["total"] or 0) - int(row["skipped_count"] or 0),
             "evaluated_count": int(row["success_count"] or 0) + int(row["failed_count"] or 0),
             "avg_score": row["avg_score"],
             "avg_answer_relevance": row["avg_answer_relevance"],

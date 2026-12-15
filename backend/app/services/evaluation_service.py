@@ -533,6 +533,7 @@ class EvaluationService:
             attempted_count=summary["attempted_count"],
             evaluated_count=summary["evaluated_count"],
             undetermined_count=summary["undetermined_count"],
+            skipped_count=summary["skipped_count"],
             success_rate=summary["success_count"] / summary["evaluated_count"] if summary["evaluated_count"] else None,
             failure_rate=summary["failed_count"] / summary["evaluated_count"] if summary["evaluated_count"] else None,
             avg_score=summary["avg_score"],
@@ -612,50 +613,31 @@ class EvaluationService:
         comparisons = []
 
         for target_id in target_ids:
-            report = await self.get_report(
+            summary = await self.repository.get_report_summary(
                 db,
                 tenant_id=tenant_id,
                 run_no=run_no,
                 target_type=target_type,
+                target_id=target_id,
             )
-            filtered_items = [
-                item
-                for item in report.items
-                if item.target_id == target_id
-            ]
-            determined_items = [item for item in filtered_items if not (
-                item.status == "failed" and (item.error_message or "").startswith("EVALUATION_OUTCOME_UNDETERMINED:")
-            )]
-            scores = [
-                _decimal_to_float(item.score)
-                for item in determined_items
-                if item.score is not None
-            ]
-            evaluated_count = sum(1 for item in determined_items if item.status in {"success", "failed"})
-            success_count = sum(1 for item in determined_items if item.status == "success")
-            failed_count = sum(1 for item in determined_items if item.status == "failed")
+            evaluated_count = summary["evaluated_count"]
+            success_count = summary["success_count"]
+            failed_count = summary["failed_count"]
 
             comparisons.append(
                 {
                     "target_id": target_id,
                     "target_type": target_type,
-                    "total": len(filtered_items),
-                    "attempted_count": len(filtered_items),
-                    "undetermined_count": len(filtered_items) - len(determined_items),
+                    "total": summary["total"],
+                    "attempted_count": summary["attempted_count"],
+                    "undetermined_count": summary["undetermined_count"],
+                    "skipped_count": summary["skipped_count"],
                     "evaluated_count": evaluated_count,
                     "success_rate": success_count / evaluated_count if evaluated_count else None,
                     "failure_rate": failed_count / evaluated_count if evaluated_count else None,
-                    "avg_score": (
-                        sum(scores) / len(scores)
-                        if scores
-                        else None
-                    ),
-                    "success_count": sum(
-                        1 for item in determined_items if item.status == "success"
-                    ),
-                    "failed_count": sum(
-                        1 for item in determined_items if item.status == "failed"
-                    ),
+                    "avg_score": _decimal_to_float(summary["avg_score"]),
+                    "success_count": success_count,
+                    "failed_count": failed_count,
                 }
             )
 

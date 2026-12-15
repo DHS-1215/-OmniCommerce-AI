@@ -15,7 +15,8 @@ from decimal import Decimal
 from typing import Any, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
+from pydantic_core import PydanticCustomError
 
 from app.schemas.common import ORMBaseModel
 
@@ -47,7 +48,26 @@ EvaluationTargetType = Literal[
 ]
 
 
-class EvaluationCaseCreate(BaseModel):
+class EvaluationCaseInput(BaseModel):
+    @model_validator(mode="before")
+    @classmethod
+    def reject_misplaced_expectations(cls, value):
+        if isinstance(value, dict):
+            misplaced = {"required_tools", "expected_tools", "tool_names", "forbidden_tools", "handoff_required", "intent"} & value.keys()
+            if misplaced:
+                raise PydanticCustomError("misplaced_expectation", f"Place evaluation expectations in expected_output_json: {', '.join(sorted(misplaced))}")
+            expected = value.get("expected_output_json")
+            if isinstance(expected, dict):
+                from app.evaluations.metrics import agent_expectation_tools
+                # Only validate tool keys here; non-Agent cases keep their open JSON contract.
+                try:
+                    agent_expectation_tools({k: expected[k] for k in ("required_tools", "expected_tools", "tool_names", "forbidden_tools") if k in expected})
+                except ValueError as exc:
+                    raise PydanticCustomError("invalid_expectation", str(exc)) from exc
+        return value
+
+
+class EvaluationCaseCreate(EvaluationCaseInput):
     """创建评测用例请求。"""
 
     tenant_id: UUID = Field(..., description="租户 ID")
@@ -69,7 +89,7 @@ class EvaluationCaseCreate(BaseModel):
     status: EvaluationCaseStatus = Field(default="active", description="用例状态")
 
 
-class EvaluationCaseUpdate(BaseModel):
+class EvaluationCaseUpdate(EvaluationCaseInput):
     """更新评测用例请求。"""
 
     tenant_id: UUID = Field(..., description="租户 ID")
@@ -209,6 +229,7 @@ class EvaluationRunResponse(BaseModel):
     attempted_count: int = 0
     evaluated_count: int = 0
     undetermined_count: int = 0
+    skipped_count: int = 0
     success_rate: float | None = None
     failure_rate: float | None = None
     results: list[EvaluationResultResponse] = Field(default_factory=list)
@@ -226,6 +247,7 @@ class EvaluationReportResponse(BaseModel):
     attempted_count: int = 0
     evaluated_count: int = 0
     undetermined_count: int = 0
+    skipped_count: int = 0
     success_rate: float | None = None
     failure_rate: float | None = None
     avg_score: Decimal | None = None

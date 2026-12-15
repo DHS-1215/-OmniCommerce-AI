@@ -14,6 +14,8 @@ from app.services.evaluation_service import EvaluationService
 from app.services import evaluation_service
 from app.schemas.evaluation import AgentEvaluationRunRequest
 from app.evaluations import agent_eval
+from app.schemas.evaluation import EvaluationCaseCreate, EvaluationCaseUpdate
+from pydantic import ValidationError
 
 
 @pytest.fixture
@@ -44,7 +46,7 @@ def test_supported_tool_fields_and_conflicts():
 @pytest.mark.anyio
 async def test_repository_generates_filtered_aggregates_without_database():
     captured = []
-    row = {"total": 3, "success_count": 1, "failed_count": 1, "undetermined_count": 1,
+    row = {"total": 3, "success_count": 1, "failed_count": 1, "undetermined_count": 1, "skipped_count": 0, "unknown_count": 0,
            "avg_score": Decimal("0.5"), "avg_answer_relevance": None, "avg_faithfulness": None,
            "avg_context_recall": None, "avg_context_precision": None, "avg_tool_call_success_rate": None,
            "avg_agent_task_success_rate": Decimal("0.5")}
@@ -62,18 +64,18 @@ async def test_repository_generates_filtered_aggregates_without_database():
 
 @pytest.mark.anyio
 async def test_comparison_excludes_undetermined_historical_score():
-    rows = [SimpleNamespace(target_id="t", status="success", score=Decimal("0.8"), error_message=None),
-            SimpleNamespace(target_id="t", status="failed", score=Decimal("0.2"), error_message="error"),
-            SimpleNamespace(target_id="t", status="failed", score=Decimal("0"), error_message="EVALUATION_OUTCOME_UNDETERMINED: handoff"),
-            SimpleNamespace(target_id="t", status="success", score=None, error_message=None)]
     svc = EvaluationService()
-    svc.get_report = AsyncMock(return_value=SimpleNamespace(items=rows))
+    summary = {"total": 4, "attempted_count": 4, "evaluated_count": 3, "undetermined_count": 1,
+               "skipped_count": 0, "success_count": 2, "failed_count": 1, "avg_score": Decimal("0.5")}
+    svc.repository.get_report_summary = AsyncMock(return_value=summary)
     result = await svc._compare_target_ids(None, tenant_id=uuid4(), target_type="agent", target_ids=["t"], run_no=None, metadata_json=None)
     item = result["items"][0]
     assert (item["attempted_count"], item["evaluated_count"], item["undetermined_count"]) == (4, 3, 1)
     assert (item["success_count"], item["failed_count"]) == (2, 1)
     assert item["avg_score"] == 0.5
     assert item["success_rate"] == 2 / 3 and item["failure_rate"] == 1 / 3
+    svc.repository.get_report_summary.assert_awaited_once()
+    assert svc.repository.get_report_summary.await_args.kwargs["target_id"] == "t"
 
 
 @pytest.mark.anyio
@@ -107,7 +109,7 @@ async def test_mixed_run_reports_attempted_evaluated_and_null_scores(monkeypatch
 @pytest.mark.anyio
 async def test_report_and_empty_denominator_contract():
     svc = EvaluationService()
-    summary = {"total": 1, "attempted_count": 1, "evaluated_count": 0, "undetermined_count": 1,
+    summary = {"total": 1, "attempted_count": 1, "evaluated_count": 0, "undetermined_count": 1, "skipped_count": 0,
                "success_count": 0, "failed_count": 0, "avg_score": None, "avg_answer_relevance": None,
                "avg_faithfulness": None, "avg_context_recall": None, "avg_context_precision": None,
                "avg_tool_call_success_rate": None, "avg_agent_task_success_rate": None}
@@ -144,3 +146,77 @@ async def test_unsupported_required_tools_cannot_turn_task_success_into_case_suc
     result = await svc.run_agent_evaluation(SimpleNamespace(info={}), payload=AgentEvaluationRunRequest(tenant_id=uuid4(), agent_type="customer_service"))
     assert result.failed_count == 1 and result.success_count == 0
     assert "required_tools" in result.results[0].error_message
+
+
+@pytest.mark.parametrize("schema", [EvaluationCaseCreate, EvaluationCaseUpdate])
+@pytest.mark.parametrize("field", ["required_tools", "expected_tools", "tool_names", "forbidden_tools"])
+def test_case_create_and_update_reject_misplaced_expectations(schema, field):
+    values = {"tenant_id": uuid4(), "case_no": "test", "name": "test", "case_type": "agent", field: ["tool"]}
+    with pytest.raises(ValidationError, match="expected_output_json"):
+        schema.model_validate(values)
+
+
+@pytest.mark.parametrize("schema", [EvaluationCaseCreate, EvaluationCaseUpdate])
+def test_nested_expectations_and_business_extensions(schema):
+    values = {"tenant_id": uuid4(), "case_no": "test", "name": "test", "case_type": "agent"}
+    for expected in ({"required_tools": ["a"]}, {"expected_tools": ["a"], "tool_names": ["b"]}):
+        with pytest.raises(ValidationError):
+            schema.model_validate({**values, "expected_output_json": expected})
+    parsed = schema.model_validate({**values, "other_legacy_root": "preserved compatibility", "expected_output_json": {"expected_tools": ["a"], "metadata": {"campaign": "x"}, "x_custom": "y"}})
+    assert agent_expectation_tools(parsed.expected_output_json) == ["a"]
+
+
+@pytest.mark.parametrize("method", ["post", "patch"])
+@pytest.mark.parametrize("extra", [{"required_tools": ["a"]}, {"expected_tools": ["a"]}, {"tool_names": ["a"]}, {"expected_output_json": {"required_tools": ["a"]}}, {"expected_output_json": {"expected_tools": ["a"], "tool_names": ["b"]}}])
+def test_case_http_endpoints_reject_misplaced_or_conflicting_expectations(monkeypatch, method, extra):
+    from fastapi.testclient import TestClient
+    from app.main import app
+    from app.db.session import get_db_session
+    from app.core.auth_dependencies import CurrentUser, require_current_user
+    tenant = uuid4()
+    async def user(): return CurrentUser(uuid4(), uuid4(), "u", "admin", tenant, "admin")
+    async def session(): yield SimpleNamespace(info={})
+    app.dependency_overrides[require_current_user] = user
+    app.dependency_overrides[get_db_session] = session
+    try:
+        with TestClient(app) as client:
+            path = "/api/v1/evaluations/cases" + ("/" + str(uuid4()) if method == "patch" else "")
+            payload = {"tenant_id": str(tenant), "case_no": "xx", "case_type": "agent", "name": "xx", **extra}
+            response = getattr(client, method)(path, json=payload)
+        assert response.status_code == 422
+    finally:
+        app.dependency_overrides.clear()
+
+
+@pytest.mark.anyio
+async def test_comparison_queries_full_target_aggregates_without_detail_limit():
+    # Fake DB supplies precomputed mixed datasets; SQL is compiled, not executed.
+    targets = {"A": {"total": 120, "success_count": 58, "failed_count": 30, "undetermined_count": 12, "skipped_count": 20, "unknown_count": 0, "avg_score": Decimal("0.6")},
+               "B": {"total": 130, "success_count": 80, "failed_count": 20, "undetermined_count": 10, "skipped_count": 20, "unknown_count": 0, "avg_score": Decimal("0.8")}}
+    statements = []
+    class Result:
+        def __init__(self, row): self.row = row
+        def mappings(self): return self
+        def one(self): return self.row
+    async def execute(stmt):
+        sql = str(stmt.compile(dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}))
+        statements.append(sql)
+        assert " LIMIT " not in sql.upper()
+        target = next(key for key in targets if f"= '{key}'" in sql)
+        row = dict(targets[target])
+        for name in ("avg_answer_relevance", "avg_faithfulness", "avg_context_recall", "avg_context_precision", "avg_tool_call_success_rate", "avg_agent_task_success_rate"):
+            row[name] = None
+        return Result(row)
+    db = SimpleNamespace(execute=execute)
+    svc = EvaluationService()
+    result = await svc._compare_target_ids(db, tenant_id=uuid4(), target_type="agent", target_ids=["A", "B"], run_no=None, metadata_json=None)
+    by_id = {item["target_id"]: item for item in result["items"]}
+    for key, raw in targets.items():
+        item = by_id[key]
+        assert item["total"] == item["attempted_count"] + item["skipped_count"]
+        assert item["attempted_count"] == item["evaluated_count"] + item["undetermined_count"]
+        assert item["evaluated_count"] == item["success_count"] + item["failed_count"]
+        assert item["total"] == raw["total"] and item["avg_score"] == float(raw["avg_score"])
+        assert item["success_rate"] == raw["success_count"] / item["evaluated_count"]
+    assert len(statements) == 2
+    assert all("EVALUATION/_OUTCOME/_UNDETERMINED" in sql and "skipped" in sql for sql in statements)
