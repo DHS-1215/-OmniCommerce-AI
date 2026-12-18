@@ -36,6 +36,15 @@ class Settings(BaseSettings):
         default="postgresql+asyncpg://omni:omni_password@localhost:5432/omni_ai",
         alias="DATABASE_URL",
     )
+    # Per-process hard budget: deployment must also account for replicas,
+    # workers, rolling overlap and non-application connections.
+    db_worker_connection_budget: int = Field(default=15, ge=2, alias="DB_WORKER_CONNECTION_BUDGET")
+    db_business_pool_size: int = Field(default=10, ge=1, alias="DB_BUSINESS_POOL_SIZE")
+    db_business_max_overflow: int = Field(default=0, ge=0, alias="DB_BUSINESS_MAX_OVERFLOW")
+    db_business_pool_timeout: float = Field(default=30, gt=0, allow_inf_nan=False, alias="DB_BUSINESS_POOL_TIMEOUT")
+    db_audit_pool_size: int = Field(default=5, ge=1, alias="DB_AUDIT_POOL_SIZE")
+    db_audit_max_overflow: int = Field(default=0, ge=0, alias="DB_AUDIT_MAX_OVERFLOW")
+    db_audit_pool_timeout: float = Field(default=30, gt=0, allow_inf_nan=False, alias="DB_AUDIT_POOL_TIMEOUT")
     redis_url: str = Field(
         default="redis://localhost:6379/0",
         alias="REDIS_URL",
@@ -46,6 +55,13 @@ class Settings(BaseSettings):
     jwt_secret_key: str = Field(default="", repr=False, alias="JWT_SECRET_KEY")
     jwt_algorithm: str = Field(default="HS256", alias="JWT_ALGORITHM")
     jwt_expire_minutes: int = Field(default=1440, alias="JWT_EXPIRE_MINUTES")
+
+    # Values are supplied by deployment configuration; never generate an
+    # ephemeral key because another worker must be able to verify replays.
+    idempotency_key_version: str = Field(default="", alias="IDEMPOTENCY_KEY_VERSION")
+    idempotency_fingerprint_keys: dict[str, str] = Field(
+        default_factory=dict, alias="IDEMPOTENCY_FINGERPRINT_KEYS", repr=False
+    )
 
     log_level: str = Field(default="INFO", alias="LOG_LEVEL")
 
@@ -135,6 +151,9 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def validate_auth_security(self) -> "Settings":
+        if (self.db_business_pool_size + self.db_business_max_overflow +
+                self.db_audit_pool_size + self.db_audit_max_overflow > self.db_worker_connection_budget):
+            raise ValueError("Database pools exceed the per-worker connection budget")
         if self.app_env in {"prod", "staging"} and not self.auth_enabled:
             raise ValueError("Authentication cannot be disabled in prod or staging")
         # Login and protected endpoints use JWT even in local compatibility mode.

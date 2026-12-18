@@ -17,6 +17,7 @@ from app.models.user import UserProfile
 from app.models.rag import RagRetrievalLog
 from app.models.content_asset import ContentAsset
 from app.models.content_review import ContentReview
+from app.models.idempotency import IdempotencyRecord
 
 __all__ = [
     "UserProfile",
@@ -41,4 +42,5 @@ __all__ = [
     "AuthAccount",
     "ContentAsset",
     "ContentReview",
+    "IdempotencyRecord",
 ]

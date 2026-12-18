@@ -53,12 +53,15 @@ from app.services.model_call_log_service import ModelCallLogService
 assert s.case_identity is None
 assert s.engine.url.host == "invalid.invalid"
 assert s.engine.url.database == "unused"
-assert ModelCallLogService().session_factory is s.AsyncSessionLocal
+assert s.audit_engine.url == s.engine.url
+assert s.engine is not s.audit_engine and s.engine.sync_engine.pool is not s.audit_engine.sync_engine.pool
+assert s.AsyncSessionLocal.kw['bind'] is s.engine and s.AuditSessionLocal.kw['bind'] is s.audit_engine
+assert ModelCallLogService().session_factory is s.AuditSessionLocal
 async def check():
     async with s.AsyncSessionLocal() as business:
         async with ModelCallLogService().session_factory() as log:
             assert business is not log
-            assert business.bind is log.bind is s.engine
+            assert business.bind is s.engine and log.bind is s.audit_engine
 asyncio.run(check())
 """)
     assert result.returncode == 0, result.stderr
@@ -67,11 +70,15 @@ asyncio.run(check())
 def test_case_factory_uses_same_identity_for_business_and_log():
     result = run_factory_probe(IDENTITY, """
 import app.db.session as s
+import inspect
 from app.services.model_call_log_service import ModelCallLogService
 assert s.case_identity.run == "ws01st" + "1" * 24
 assert s.case_identity.case == "factory"
 assert s.engine.url.host is None and s.engine.url.database is None
-assert ModelCallLogService().session_factory is s.AsyncSessionLocal
+assert s.audit_engine.url.host is None and s.audit_engine.url.database is None
+assert s.engine is not s.audit_engine and s.engine.sync_engine.pool is not s.audit_engine.sync_engine.pool
+assert s.AsyncSessionLocal.kw['bind'] is s.engine and s.AuditSessionLocal.kw['bind'] is s.audit_engine
+assert ModelCallLogService().session_factory is s.AuditSessionLocal
 calls=[]
 async def fake_connect(identity):
     calls.append(identity)
@@ -81,9 +88,12 @@ async def check():
     async with s.AsyncSessionLocal() as business:
         async with ModelCallLogService().session_factory() as log:
             assert business is not log
-            assert business.bind is log.bind is s.engine
-    assert await s._case_connection() is not None
-    assert calls == [s.case_identity]
+            assert business.bind is s.engine and log.bind is s.audit_engine
+    for engine in (s.engine,s.audit_engine):
+        creator=inspect.getclosurevars(engine.sync_engine.pool._creator).nonlocals['async_creator']
+        assert creator is s._case_connection
+        assert await creator() is not None
+    assert calls == [s.case_identity,s.case_identity]
 asyncio.run(check())
 """)
     assert result.returncode == 0, result.stderr

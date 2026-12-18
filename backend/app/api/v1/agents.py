@@ -16,6 +16,7 @@ from app.agents.operation_copilot.service import OperationCopilotAgentService
 from app.agents.shopping_guide.service import ShoppingGuideAgentService
 from app.api.v1.resource_context import bind_principal
 from app.core.response import success_response
+from app.core.idempotency_runtime import _ROOT_KEY
 from app.core.auth_dependencies import CurrentUser, ensure_tenant_allowed, require_current_user
 from app.db.session import get_db_session
 from app.schemas.agent import CustomerServiceChatRequest
@@ -40,10 +41,13 @@ async def customer_service_chat(
 
     payload = payload.model_copy(update={"user_id": current_user.user_id})
     service = CustomerServiceAgentService(db)
-    result = await service.chat(
-        request=payload,
-        request_id=request_id,
-    )
+    request.state.write_tool_outcomes = []
+    service.request_write_outcomes = request.state.write_tool_outcomes
+    db.info[_ROOT_KEY] = request.headers.get("Idempotency-Key")
+    try:
+        result = await service.chat(request=payload, request_id=request_id)
+    finally:
+        db.info.pop(_ROOT_KEY, None)
 
     return success_response(data=result)
 

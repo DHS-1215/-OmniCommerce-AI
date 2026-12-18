@@ -135,7 +135,9 @@ async def test_agent_logs_commit_independently_and_close():
     assert store.rows[(type(step), step.id)].status == "success"
     assert store.rows[(type(log), log.id)].tool_name == "read"
     assert all(s.closed and s is not business for s in store.sessions)
-    assert AgentLogSessionFactory is AsyncSessionLocal
+    from app.db.session import AuditSessionLocal
+    assert AgentLogSessionFactory is AuditSessionLocal
+    assert AgentLogSessionFactory is not AsyncSessionLocal
 
 
 @pytest.mark.anyio
@@ -170,13 +172,13 @@ async def test_committed_tool_result_audit_failure_is_explicit():
     store = Store()
     async def tool():
         store.fail = True
-        return ToolResult.ok(tool_name="create_customer_service_ticket", data={"id": "committed"})
+        return ToolResult.ok(tool_name="create_customer_service_ticket", data={"id": "committed"}).model_copy(update={"business_commit_status": "COMMITTED"})
     state = {"tenant_id": uuid4(), "agent_task_id": uuid4(), "request_id": "r"}
     with pytest.raises(AgentAuditError) as caught:
         await call_tool_with_log(state, tool_call_log_service=ToolCallLogService(session_factory=store.factory),
                                  tool_name="create_customer_service_ticket", tool_type="ticket",
                                  tool_input={}, tool_func=tool)
-    assert caught.value.data == {"tool_name": "create_customer_service_ticket", "business_result": "committed"}
+    assert caught.value.data == {"tool_name": "create_customer_service_ticket", "business_result": "committed", "business_commit_status": "COMMITTED"}
     assert len(store.rows) == 1 and all(s.closed for s in store.sessions)
 
 
@@ -188,7 +190,7 @@ async def test_write_tool_start_and_result_are_linked():
     async def tool():
         assert len(store.rows) == 1
         assert next(iter(store.rows.values())).status == "running"
-        return ToolResult.ok(tool_name="create_aftersale_ticket", data={"id": "ok"})
+        return ToolResult.ok(tool_name="create_aftersale_ticket", data={"id": "ok"}).model_copy(update={"business_commit_status": "COMMITTED"})
     result = await call_tool_with_log(state, tool_call_log_service=ToolCallLogService(session_factory=store.factory),
                                       tool_name="create_aftersale_ticket", tool_type="aftersale",
                                       tool_input={}, tool_func=tool)

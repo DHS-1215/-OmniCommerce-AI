@@ -3,10 +3,10 @@ import logging
 from contextlib import asynccontextmanager
 
 from app.core.exceptions import BaseAppException
-from app.db.session import AsyncSessionLocal
+from app.db.session import AuditSessionLocal
 
 logger = logging.getLogger(__name__)
-AgentLogSessionFactory = AsyncSessionLocal
+AgentLogSessionFactory = AuditSessionLocal
 
 
 class AgentAuditError(BaseAppException):

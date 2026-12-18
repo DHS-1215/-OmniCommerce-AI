@@ -1,5 +1,7 @@
 # OmniCommerce AI V2.0 当前状态
 
+总控最终裁定已执行，WS-02 整体保持 **IN_PROGRESS**，待负责人正式验收。WS02-04-04-01、05-03、05-04 为 ACCEPTED，05-01 为 READY_FOR_DESIGN，05-02 为 PROPOSED，05-05 为 ASSESSMENT_COMPLETED。代码层共享池竞争 CLOSED。生产全局连接预算 OPEN / NOT VERIFIED，责任归 WS-08，接收 HANDOFF_PENDING。转人工修复 TRANSFERRED_TO_WS05 / PENDING_WS05_ACCEPTANCE。 [正式裁定与移交](workstreams/WS02-POOL-CONTENTION-CLOSEOUT.md#总控最终裁定)与[交付清单](workstreams/WS02-FINAL-DELIVERY-MANIFEST.md)。
+
 更新时间：2026-11-30（Asia/Singapore）。阶段：Governance Foundation。总控见 [PROJECT_MASTER_PLAN](PROJECT_MASTER_PLAN.md)。
 
 ## 1. 状态口径
@@ -43,7 +45,7 @@
 |---|---|---|
 | WS-00 Harness | NOT_STARTED | 大纲属于 GOV-001；规则专项待授权，测试门禁等待 WS-01 |
 | WS-01 Infrastructure | PENDING_ACCEPTANCE | 环境与测试隔离优先 |
-| WS-02 Security/Database | NOT_STARTED | 开发等待安全测试环境 |
+| WS-02 Security/Database | IN_PROGRESS | 代码层共享池竞争 CLOSED，生产预算 OPEN / NOT VERIFIED，待负责人正式验收 |
 | WS-03 LLM Gateway | NOT_STARTED | 等待环境及安全合同 |
 | WS-04 RAG | NOT_STARTED | 等待真实 Embedding、ACL、检索评测 |
 | WS-05 Agent Runtime | NOT_STARTED | 等待 Gateway、隔离测试环境及基础设施合同、工具权限；产品 Runtime 方案由 WS-05 负责 |

@@ -13,7 +13,7 @@ from typing import Any
 
 from sqlalchemy import select
 
-from app.db.session import AsyncSessionLocal
+from app.db.session import AuditSessionLocal
 from app.models.llm import ModelCallLog
 from app.models.prompt import PromptTemplate, PromptVersion
 
@@ -27,7 +27,7 @@ class ModelCallLogService:
     """
 
     def __init__(self, *, session_factory=None) -> None:
-        self.session_factory = session_factory or AsyncSessionLocal
+        self.session_factory = session_factory or AuditSessionLocal
 
     async def create_log(
             self,

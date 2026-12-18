@@ -9,7 +9,7 @@ IDE       :PyCharm
 # 每次解决问题，我都在成长，不要着急，不要气馁！
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Path, Query, Request, status
+from fastapi import APIRouter, Depends, Path, Query, Request, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.v1.helpers import get_request_id, to_response_data
@@ -18,6 +18,8 @@ from app.core.response import ApiResponse, success_response
 from app.db.session import get_db_session
 from app.schemas.aftersale import AfterSaleCreateRequest
 from app.services.aftersale_service import AfterSaleService
+from app.services.idempotent_customer_creation import create_idempotently
+from app.core.resource_authorization import AuthorizationContext
 
 router = APIRouter()
 
@@ -77,6 +79,7 @@ async def create_after_sale_ticket(
         payload: AfterSaleCreateRequest,
         db: AsyncSession = Depends(get_db_session),
         current_user: CurrentUser = Depends(require_current_user),
+        response: Response = None,
 ) -> ApiResponse:
     """
     创建售后单。
@@ -90,10 +93,21 @@ async def create_after_sale_ticket(
     """
 
     ensure_tenant_allowed(payload.tenant_id, current_user)
-    async with db.begin():
-        data = await aftersale_service.create_after_sale_ticket(db, request=payload)
+    try:
+        result = await create_idempotently(db, principal=AuthorizationContext(current_user.user_id, current_user.tenant_id, current_user.role),
+            root_key=request.headers.get("Idempotency-Key"), payload=payload, service=aftersale_service, kind="aftersale",
+            audit={"request_id": get_request_id(request)})
+    except Exception as exc:
+        outcome = getattr(exc, "business_commit_status", None)
+        if outcome in {"NOT_COMMITTED", "COMMITTED", "UNKNOWN"}:
+            request.state.write_tool_outcomes = [{"tool_name": "aftersale.create", "business_commit_status": outcome}]
+        raise
+    request.state.write_tool_outcomes = [{"tool_name": "aftersale.create", "business_commit_status": result.business_commit_status}]
+    if result.replayed and response is not None:
+        response.status_code = status.HTTP_200_OK
+        response.headers["Idempotency-Replayed"] = "true"
     return success_response(
-        data=to_response_data(data),
+        data=result.resource,
         message="created",
         request_id=get_request_id(request),
     )

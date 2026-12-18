@@ -20,24 +20,27 @@ from app.db.ws01_case import CaseIdentity, connect_case
 settings = get_settings()
 
 case_identity = CaseIdentity.from_environment(os.environ)
-if case_identity is None:
-    engine = create_async_engine(
-        settings.database_url,
-        echo=settings.app_debug,
-        pool_pre_ping=True,
-        future=True,
-    )
-else:
-    async def _case_connection():
-        return await connect_case(case_identity)
 
-    engine = create_async_engine(
-        'postgresql+asyncpg://',
-        async_creator=_case_connection,
-        echo=False,
-        pool_pre_ping=True,
-        future=True,
-    )
+
+async def _case_connection():
+    return await connect_case(case_identity)
+
+
+def _create_engine(*, pool_size, max_overflow, pool_timeout):
+    options = dict(pool_size=pool_size, max_overflow=max_overflow,
+                   pool_timeout=pool_timeout, pool_pre_ping=True, future=True)
+    if case_identity is not None:
+        return create_async_engine('postgresql+asyncpg://', async_creator=_case_connection,
+                                   echo=False, **options)
+    return create_async_engine(settings.database_url, echo=settings.app_debug, **options)
+
+
+engine = _create_engine(pool_size=settings.db_business_pool_size,
+                        max_overflow=settings.db_business_max_overflow,
+                        pool_timeout=settings.db_business_pool_timeout)
+audit_engine = _create_engine(pool_size=settings.db_audit_pool_size,
+                              max_overflow=settings.db_audit_max_overflow,
+                              pool_timeout=settings.db_audit_pool_timeout)
 
 AsyncSessionLocal = async_sessionmaker(
     bind=engine,
@@ -45,6 +48,11 @@ AsyncSessionLocal = async_sessionmaker(
     expire_on_commit=False,
     autoflush=False,
     autocommit=False,
+)
+
+AuditSessionLocal = async_sessionmaker(
+    bind=audit_engine, class_=AsyncSession, expire_on_commit=False,
+    autoflush=False, autocommit=False,
 )
 
 

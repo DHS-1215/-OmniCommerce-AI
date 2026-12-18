@@ -8,7 +8,7 @@ import pytest
 from sqlalchemy import event, text
 from sqlalchemy.exc import DBAPIError
 
-from app.db.session import AsyncSessionLocal, engine
+from app.db.session import AsyncSessionLocal, AuditSessionLocal, audit_engine, engine
 from app.models.user import UserProfile
 from app.services.agent_log_transaction import AgentAuditError, AgentLogSessionFactory
 from app.services.agent_task_service import AgentTaskService
@@ -30,7 +30,10 @@ async def verify_identity(db, case):
 def test_agent_isolation_and_foreign_keys(case_client, ws02_case):
     tenant = UUID(case_client.tenant)
     async def scenario():
-        assert AgentLogSessionFactory is AsyncSessionLocal
+        assert AgentLogSessionFactory is AuditSessionLocal
+        assert audit_engine.sync_engine.pool is not engine.sync_engine.pool
+        async with AuditSessionLocal() as audit:
+            await verify_identity(audit, ws02_case)
         async with AsyncSessionLocal() as business:
             await verify_identity(business, ws02_case)
             name = 'agent_pending_' + uuid4().hex

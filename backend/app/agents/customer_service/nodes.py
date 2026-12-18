@@ -19,6 +19,7 @@ from app.llm.schemas import ChatRequest, LLMMessage
 from app.schemas.prompt import PromptRenderRequest
 from app.agents.prompt_read import render_agent_prompt
 from app.tools.evaluation_policy import tool_allowed
+from app.agents.customer_service.write_outcomes import record_outcome
 
 from app.agents.customer_service.policies import (
     is_high_risk_message,
@@ -665,7 +666,8 @@ async def finalize_task_node(
 
     tool_results = state.get("tool_results") or []
     committed = [item.get("tool_name") for item in tool_results
-                 if item.get("business_result") == "committed"]
+                 if item.get("business_commit_status") == "COMMITTED"
+                 or item.get("business_result") == "committed"]
     failed = [item.get("tool_name") for item in tool_results if not item.get("success")]
     if committed and failed:
         state["metadata"] = {**(state.get("metadata") or {}),
@@ -756,8 +758,12 @@ async def call_tool_with_log(
     start = time.perf_counter()
 
     write_tools = {"create_aftersale_ticket": 30, "create_customer_service_ticket": 40}
+    blocked = tool_name in write_tools and any(
+        item.get("business_commit_status") == "UNKNOWN"
+        for item in state.get("tool_results") or []
+    )
     audit_step = None
-    if allowed and tool_name in write_tools:
+    if allowed and not blocked and tool_name in write_tools:
         audit_step = await AgentStepLogService(
             session_factory=tool_call_log_service.session_factory
         ).create_step(tenant_id=state["tenant_id"], agent_task_id=state["agent_task_id"],
@@ -766,8 +772,15 @@ async def call_tool_with_log(
                       request_id=state.get("request_id"), status="running")
 
     try:
-        result = (await tool_func() if allowed else ToolResult.fail(
-            tool_name, "EVALUATION_TOOL_FORBIDDEN", "Evaluation tool is not permitted"))
+        if blocked:
+            result = ToolResult.fail(tool_name, "WRITE_BLOCKED_UNKNOWN_COMMIT", "Earlier write outcome is unknown")
+            result.business_commit_status = "NOT_COMMITTED"
+        elif not allowed:
+            result = ToolResult.fail(tool_name, "EVALUATION_TOOL_FORBIDDEN", "Evaluation tool is not permitted")
+            if tool_name in write_tools:
+                result.business_commit_status = "NOT_COMMITTED"
+        else:
+            result = await tool_func()
     except AgentAuditError:
         raise
     except Exception as exc:
@@ -776,6 +789,18 @@ async def call_tool_with_log(
             error_code="AGENT_TOOL_CALL_FAILED",
             error_message=f"{tool_name} 执行失败：{exc.__class__.__name__}",
         )
+        if tool_name in write_tools:
+            result.business_commit_status = "UNKNOWN"
+
+    if tool_name in write_tools and result.business_commit_status is None:
+        result.business_commit_status = "UNKNOWN"
+    if result.business_commit_status == "UNKNOWN":
+        result.success = False
+        result.error_code = "WRITE_COMMIT_OUTCOME_UNKNOWN"
+        result.error_message = "业务提交结果未知，请先核对业务状态，不能自动重试"
+
+    if tool_name in write_tools:
+        record_outcome(result)
 
     latency_ms = int((time.perf_counter() - start) * 1000)
 
@@ -801,9 +826,11 @@ async def call_tool_with_log(
             else:
                 await audit_service.mark_failed(step=audit_step, error_message=result.error_message)
     except AgentAuditError as exc:
-        if audit_step is not None and result.success:
-            raise AgentAuditError("Write tool succeeded but its audit record failed",
-                                  data={"tool_name": tool_name, "business_result": "committed"}) from exc
+        if tool_name in write_tools:
+            data = {"tool_name": tool_name, "business_commit_status": result.business_commit_status}
+            if result.business_commit_status == "COMMITTED":
+                data["business_result"] = "committed"
+            raise AgentAuditError("Write tool audit record failed", data=data) from exc
         raise
 
     tool_results = list(state.get("tool_results") or [])
@@ -815,7 +842,8 @@ async def call_tool_with_log(
             "error_code": result.error_code,
             "error_message": result.error_message,
             "latency_ms": latency_ms,
-            "business_result": "committed" if audit_step is not None and result.success else None,
+            "business_result": "committed" if result.business_commit_status == "COMMITTED" else None,
+            "business_commit_status": result.business_commit_status,
         }
     )
     state["tool_results"] = tool_results
@@ -1315,10 +1343,8 @@ async def aftersale_tool_node(
                 "currency": context.get("currency") or "CNY",
                 "evidence_json": context.get("evidence_json") or [],
                 "metadata_json": {
-                    **(context.get("metadata_json") or {}),
                     "created_by": "customer_service_agent",
-                    "session_id": state.get("session_id"),
-                    "agent_task_id": str(state.get("agent_task_id") or ""),
+                    **(context.get("metadata_json") or {}),
                 },
             }
 
@@ -1663,10 +1689,8 @@ async def handoff_tool_node(
             metadata_json={
                 "handoff_reason": handoff_reason,
                 "intent": state.get("intent"),
-                "confidence": state.get("confidence"),
-                "session_id": state.get("session_id"),
-                "agent_task_id": str(state.get("agent_task_id") or ""),
                 "created_by": "customer_service_agent",
+                **(context.get("metadata_json") or {}),
             },
         )
 
@@ -1835,9 +1859,25 @@ def _build_fallback_answer(state: CustomerServiceAgentState) -> str:
     - 需要人工时明确告知已转人工或将转人工。
     """
 
+    labels = {"create_customer_service_ticket": "客服工单", "create_aftersale_ticket": "售后单"}
+    writes = [item for item in state.get("tool_results") or []
+              if item.get("tool_name") in labels and item.get("business_commit_status")]
+    if writes:
+        parts = []
+        for item in writes:
+            name = labels[item["tool_name"]]
+            status = item["business_commit_status"]
+            if status == "UNKNOWN":
+                parts.append(f"{name}的操作结果暂时无法确认，请先核对现有业务记录，不要重复提交。")
+            elif status == "COMMITTED":
+                parts.append(f"{name}已提交，后续处理或回复可能出现异常，请勿重复提交。")
+            elif status == "NOT_COMMITTED":
+                parts.append(f"{name}未提交。")
+        return "".join(parts)
+
     if state.get("handoff_required"):
         reason = state.get("handoff_reason") or "当前问题需要人工客服进一步确认"
-        return f"这个问题我已经为你转人工处理，客服会继续跟进。原因：{reason}。"
+        return f"这个问题需要人工客服处理，转人工尚未确认。原因：{reason}。"
 
     if state.get("rag_answer"):
         return str(state["rag_answer"])
@@ -2090,6 +2130,14 @@ async def generate_answer_node(
             answer_source = "fallback"
         else:
             answer_source = "llm"
+
+        # A model response cannot establish the outcome of a business write.
+        if any(item.get("business_commit_status") for item in state.get("tool_results") or []):
+            answer = _build_fallback_answer(state)
+            answer_source = "business_status"
+        elif state.get("handoff_required"):
+            answer = _build_fallback_answer(state)
+            answer_source = "business_status"
 
         state["answer"] = answer
         state["metadata"] = {

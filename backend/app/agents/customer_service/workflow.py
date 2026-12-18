@@ -71,6 +71,9 @@ def route_by_intent(state: CustomerServiceAgentState) -> str:
 def route_after_validate(state: CustomerServiceAgentState) -> str:
     """校验后判断是否需要创建人工工单。"""
 
+    if any(item.get("business_commit_status") == "UNKNOWN" for item in state.get("tool_results") or []):
+        return "generate_answer"
+
     if not state.get("handoff_required"):
         return "generate_answer"
 

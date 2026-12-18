@@ -11,6 +11,10 @@ from app.schemas.aftersale import AfterSaleCreateRequest
 from app.services.aftersale_service import AfterSaleService
 from app.db.session import AsyncSessionLocal
 from app.tools.evaluation_policy import tool_allowed
+from app.tools.write_transaction import execute_idempotent_write_tool
+from app.core.idempotency_runtime import _ROOT_KEY
+from app.core.resource_authorization import principal_for
+from app.services.idempotent_customer_creation import create_idempotently
 from app.tools.base import (
     ToolResult,
     business_error_result,
@@ -97,18 +101,15 @@ class AftersaleTools:
         tool_name = "create_aftersale_ticket"
 
         if not tool_allowed(tool_name):
-            return ToolResult.fail(tool_name, "EVALUATION_TOOL_FORBIDDEN", "Evaluation tool is not permitted")
+            return ToolResult.fail(tool_name, "EVALUATION_TOOL_FORBIDDEN", "Evaluation tool is not permitted").model_copy(update={"business_commit_status": "NOT_COMMITTED"})
 
-        try:
-            async with AsyncSessionLocal() as session:
-                session.info.update(self.db.info)
-                async with session.begin():
-                    result = await self.aftersale_service.create_after_sale_ticket(session, request=payload)
-            return ToolResult.ok(
-                tool_name=tool_name,
-                data=to_plain_data(result),
-            )
-        except BaseAppException as exc:
-            return business_error_result(tool_name, exc)
-        except Exception as exc:
-            return unexpected_error_result(tool_name, exc)
+        async def operation(session):
+            principal = principal_for(session, payload.tenant_id)
+            return await create_idempotently(session, principal=principal, root_key=session.info.get(_ROOT_KEY),
+                payload=payload, service=self.aftersale_service, kind="aftersale")
+
+        return await execute_idempotent_write_tool(
+            name=tool_name, factory=AsyncSessionLocal, caller=self.db,
+            operation=operation,
+            convert=to_plain_data,
+        )

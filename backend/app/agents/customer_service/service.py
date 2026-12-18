@@ -36,6 +36,10 @@ from app.tools.product_tools import ProductTools
 from app.tools.ticket_tools import TicketTools
 from app.tools.evaluation_policy import evaluation_tools
 from app.agents.task_tracking import TrackedTaskService, invoke_workflow
+from app.agents.customer_service.write_outcomes import write_outcomes
+from app.services.agent_log_transaction import AgentAuditError
+from app.core.exceptions import BaseAppException, merge_write_outcomes
+from app.core.response import success_response
 
 
 class CustomerServiceAgentService:
@@ -136,12 +140,35 @@ class CustomerServiceAgentService:
             "metadata": {},
         }
 
-        final_state = await invoke_workflow(workflow, initial_state, agent_task_service)
-
-        return self._build_response(
-            request=request,
-            state=final_state,
-        )
+        outcomes = getattr(self, "request_write_outcomes", None)
+        if outcomes is None:
+            outcomes = []
+        token = write_outcomes.set(outcomes)
+        try:
+            final_state = await invoke_workflow(workflow, initial_state, agent_task_service)
+            try:
+                response = self._build_response(request=request, state=final_state)
+                # Check the API envelope while per-request outcomes are available.
+                success_response(data=response).model_dump_json()
+                return response
+            except Exception as exc:
+                if not outcomes:
+                    raise
+                safe = [{"tool_name": str(item["tool_name"]),
+                         "business_commit_status": item["business_commit_status"]}
+                        for item in outcomes]
+                raise BaseAppException(code="INTERNAL_SERVER_ERROR", message="Internal server error",
+                                       status_code=500, data={"write_tool_outcomes": safe}) from exc
+        except AgentAuditError as exc:
+            data = dict(exc.data) if isinstance(exc.data, dict) else {}
+            if outcomes:
+                data["write_tool_outcomes"] = list(outcomes)
+            raise AgentAuditError(exc.message, data=data or None) from exc
+        except BaseAppException as exc:
+            exc.data = merge_write_outcomes(exc.data, outcomes)
+            raise
+        finally:
+            write_outcomes.reset(token)
 
     def _build_response(
             self,
@@ -155,6 +182,7 @@ class CustomerServiceAgentService:
                 success=bool(item.get("success")),
                 error_code=item.get("error_code"),
                 error_message=item.get("error_message"),
+                business_commit_status=item.get("business_commit_status"),
             )
             for item in state.get("tool_results") or []
         ]

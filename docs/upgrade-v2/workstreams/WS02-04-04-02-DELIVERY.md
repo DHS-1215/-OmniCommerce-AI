@@ -1,6 +1,38 @@
 # WS02-04-04-02 Tool 业务事务和 Evaluation Case 事务
 
-状态：PENDING_REVIEW。基线 Parent：`4188b8c5a5b8a4409050111999d23c5aa8d745d8`。本报告所在提交的 SHA 以 Git 记录为准。未执行真实 PostgreSQL 验证。
+## 正式验收与关账
+
+负责人已正式批准 P1-02 为 **ACCEPTED**，WS02-04-04-02 整体为 **ACCEPTED / CLOSED**；独立审查结论为 READY_FOR_OWNER_ACCEPTANCE。P1-01 的 ACCEPTED 状态及其验收 Commit 保持不变。状态同步日期为 2026-12-16；P1-02 代码当前尚未提交，负责人未指定其验收 Commit。以下 PENDING_REVIEW 和 IN_PROGRESS 为当时的历史交付状态，不改变本次正式验收结论。
+
+WS-02 整体仍为 IN_PROGRESS，下一阶段按既定顺序为 WS02-05 Idempotency & Database。真实 PostgreSQL 提交边界、网络断连及连接归还尚未验证；共享连接池竞争 P1、普通转人工 `manual_handoff` 类别兼容问题、系统范围 Task 取消 P2 和后续跨请求幂等继续独立跟踪。历史 PostgreSQL 聚合及其他未验证事项继续保留。
+
+## P1-02 无数据库阶段（PENDING_REVIEW）
+
+2026-12-16 普通业务异常定向修复：客服 Service 直接调用和 BaseAppException HTTP 处理器合并调用级写 Tool 状态，保留异常类型、错误码、HTTP 状态和原始异常链；原 data 为字典时保留字段，为非字典时使用 `original_data`，无状态时保持原响应。新增 ASGI 替身测试覆盖三态、混合状态、原数据、并发隔离、AgentAuditError 和 ContextVar 恢复。相关无数据库联合回归 331 通过、0 失败、0 跳过；工作流及数据库均为替身。真实 PostgreSQL、网络断连和连接归还仍未验证。
+
+2026-12-16 HTTP 最终编码故障修复：客服请求在 `request.state` 保存独立写 Tool 状态列表，Service 的调用级 ContextVar 复用该列表；最终响应编码异常时，通用 500 处理器只输出工具名和提交状态。ContextVar 在 Service 退出时恢复，请求状态随请求生命周期释放。已经发送响应头或部分响应体后的错误无法保证替换为 500。
+
+真实 FastAPI TestClient 在最终成功响应 `JSONResponse.render` 注入失败，覆盖两种 Tool 的 COMMITTED / UNKNOWN、混合 NOT_COMMITTED 与 COMMITTED、混合 COMMITTED 与 UNKNOWN、无写入状态及并发请求；另验证 AgentAuditError 的 503 路径。数据库与工作流为替身。相关无数据库联合回归 324 通过、0 失败、0 跳过，1 条依赖弃用警告；compileall 和 git diff --check 通过。命令：`.venv-ws01/Scripts/python.exe -m pytest -q -p no:cacheprovider tests/test_customer_http_outcomes.py tests/test_customer_write_audit_outcomes.py tests/test_write_commit_outcome.py tests/test_evaluation_statistics_contract.py tests/test_evaluation_metrics.py tests/test_agent_workflow_tracking.py tests/test_agent_evaluation_terminal.py tests/test_evaluation_denial_chain.py tests/test_write_tool_transactions.py tests/test_evaluation_tool_policy.py tests/test_evaluation_case_transaction.py tests/test_tool_transaction_contract.py tests/test_agent_connection_lifecycle.py tests/test_agent_log_isolation.py tests/test_agent_terminal_audit.py tests/test_agent_task_mismatch.py tests/test_llm_gateway.py tests/test_model_transaction_unit.py tests/test_ws01_session_factory.py tests/test_sse_lifecycle.py tests/test_provider_stream_cleanup.py tests/test_rbac_dependencies.py tests/test_ws02_route_security.py tests/test_knowledge_acl.py`。最终独立审查尚待新 Reviewer，当前仅实施者自审。
+
+2026-12-16 定向修复：客服 Service 在调用级状态仍有效时构造响应并预检 API envelope 的 JSON 序列化。构造或序列化异常且存在写 Tool 状态时，沿用 500 / INTERNAL_SERVER_ERROR，返回仅含工具名和提交状态的 `data.write_tool_outcomes`，以异常链保留内部原因；无写入状态时继续传播原异常。示例：`{"success":false,"code":"INTERNAL_SERVER_ERROR","message":"Internal server error","data":{"write_tool_outcomes":[{"tool_name":"create_aftersale_ticket","business_commit_status":"UNKNOWN"}]},"request_id":"r"}`。
+
+故障注入覆盖工单及售后 COMMITTED、UNKNOWN、COMMITTED 与 UNKNOWN 并存、无写入状态、响应 JSON 序列化失败和既有审计异常路径；调用真实 Service 和路由函数，工作流和数据库为替身。相关无数据库联合回归 315 通过、0 失败、0 跳过（1 条依赖弃用警告）。真实 PostgreSQL、真实网络断连与连接归还未验证。普通转人工 `manual_handoff` Schema 不兼容仍为既有独立 P1；成功状态回答措辞为 P2。
+
+独立审查指出的最终回答和外层审计状态传播已定向修复。新增测试通过实际售后、转人工、回答和 Task 终态节点注入审计故障，并验证 COMMITTED / UNKNOWN 状态、503 结果及并发调用隔离；模型、持久化和工具执行使用替身。本轮联合无数据库回归 309 通过、0 失败、0 跳过，1 条依赖弃用警告。真实数据库、网络及连接回收仍未验证。
+
+测试还发现已有转人工输入兼容问题：非投诉分支构造 `manual_handoff` 工单类别，但请求 Schema 的类别枚举未包含该值；此次转人工审计测试使用现有 Schema 接受的投诉分支。此问题未在本次事务审计验证中修复，须单独评估其业务影响。
+
+工单和售后写 Tool 使用 NOT_COMMITTED、COMMITTED、UNKNOWN；提交阶段连接中断保持 UNKNOWN，提交返回后关闭或转换失败保留 COMMITTED。客服 Agent 汇总已提交操作，在 UNKNOWN 后阻止后续写入，并向调用方和审计失败异常传播状态。提交期间取消继续传播 CancelledError，附带提交状态。
+
+无数据库联合回归 288 通过、0 失败、0 跳过（1 条依赖弃用警告）。覆盖两个 Tool 的事务阶段故障、同一连接异常下两种服务端模拟结果、实际 Task 取消、客服协调及独立审计失败；Service、Session、持久化和外部依赖使用受控替身，并非真实 PostgreSQL 验证。真实数据库提交、网络断连及资源清理仍待另行授权验证；共享连接池竞争 P1、系统范围 Task 取消 P2、真实 PostgreSQL 聚合验证继续保留。WS02-04-04-02 整体仍为 IN_PROGRESS。
+
+此前状态：WS02-04-04-02 整体为 IN_PROGRESS；P1-01 已正式 ACCEPTED，下一项为 P1-02 Tool 提交状态分类与异常恢复。各次 PENDING_REVIEW 描述保留为历史记录，当前正式状态见上方。基线 Parent：`4188b8c5a5b8a4409050111999d23c5aa8d745d8`。本任务真实 PostgreSQL 集成验证尚未完成。
+
+## P1-01 正式验收
+
+负责人于 2026-12-15 正式批准 WS02-04-04-02 P1-01 为 ACCEPTED，最终验收 Commit：`7a2b37d53e52e666df55c28069cf5cbcfcce8e4f`。最新定向修复的独立代码审查结论为 READY_FOR_OWNER_ACCEPTANCE：未发现该修复新增阻断性 P0/P1。该结论不等于真实 PostgreSQL 集成验收，也不代表 WS02-04-04-02 或 WS-02 整体完成。
+
+P1-01 验收时下一项为 P1-02 Tool 提交状态分类与异常恢复；后续正式验收见上方。共享连接池竞争 P1、Task 取消 P2、真实 PostgreSQL 聚合验证及历史数据库和仓库外扩展字段兼容性继续保留；原有证据和未验证事项见下文。
 
 ## 事务合同
 

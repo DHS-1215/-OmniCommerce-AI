@@ -8,7 +8,7 @@ IDE       :PyCharm
 """
 # 每次解决问题，我都在成长，不要着急，不要气馁！
 import json
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 from app.core.exceptions import BaseAppException
@@ -26,6 +26,7 @@ class ToolResult(BaseModel):
     data: Any | None = Field(default=None, description="工具返回数据")
     error_code: str | None = Field(default=None, description="失败错误码")
     error_message: str | None = Field(default=None, description="失败错误信息")
+    business_commit_status: Literal["NOT_COMMITTED", "COMMITTED", "UNKNOWN"] | None = None
 
     @classmethod
     def ok(cls, tool_name: str, data: Any | None = None) -> "ToolResult":
@@ -92,6 +93,7 @@ def tool_result_to_log_summary(result: ToolResult, max_length: int = 500) -> str
         "data": result.data,
         "error_code": result.error_code,
         "error_message": result.error_message,
+        "business_commit_status": result.business_commit_status,
     }
     return summarize_value(payload, max_length=max_length)
 

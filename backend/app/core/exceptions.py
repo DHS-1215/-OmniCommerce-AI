@@ -151,6 +151,27 @@ def get_request_id(request: Request) -> Optional[str]:
     return getattr(request.state, "request_id", None)
 
 
+def merge_write_outcomes(data: Any, outcomes: Any) -> Any:
+    """Preserve business data while exposing only the safe write outcome fields."""
+    if not outcomes:
+        return data
+    safe = [{"tool_name": str(item["tool_name"]),
+             "business_commit_status": item["business_commit_status"]}
+            for item in outcomes]
+    if isinstance(data, dict):
+        merged = dict(data)
+        previous = merged.get("write_tool_outcomes")
+        if previous is not None and previous != safe:
+            # Existing audit records may have diagnostic fields: do not return
+            # those fields, but retain unrelated business data on a collision.
+            if not (isinstance(previous, list) and all(isinstance(x, dict) and
+                    "tool_name" in x and "business_commit_status" in x for x in previous)):
+                merged["original_data"] = data
+        merged["write_tool_outcomes"] = safe
+        return merged
+    return {**({"original_data": data} if data is not None else {}), "write_tool_outcomes": safe}
+
+
 async def base_app_exception_handler(
         request: Request,
         exc: BaseAppException,
@@ -158,7 +179,7 @@ async def base_app_exception_handler(
     response = error_response(
         code=exc.code,
         message=exc.message,
-        data=exc.data,
+        data=merge_write_outcomes(exc.data, getattr(request.state, "write_tool_outcomes", None)),
         request_id=get_request_id(request),
     )
     return JSONResponse(
@@ -187,9 +208,14 @@ async def unhandled_exception_handler(
         request: Request,
         exc: Exception,
 ) -> JSONResponse:
+    outcomes = getattr(request.state, "write_tool_outcomes", None)
+    safe_outcomes = [{"tool_name": str(item["tool_name"]),
+                      "business_commit_status": item["business_commit_status"]}
+                     for item in outcomes] if outcomes else None
     response = error_response(
         code="INTERNAL_SERVER_ERROR",
         message="Internal server error",
+        data={"write_tool_outcomes": safe_outcomes} if safe_outcomes else None,
         request_id=get_request_id(request),
     )
     return JSONResponse(

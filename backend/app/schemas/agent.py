@@ -19,6 +19,7 @@ class AgentToolCallView(BaseModel):
     success: bool = Field(..., description="工具是否调用成功")
     error_code: str | None = Field(default=None, description="失败错误码")
     error_message: str | None = Field(default=None, description="失败错误信息")
+    business_commit_status: str | None = Field(default=None, description="业务事务提交状态")
 
 
 class AgentCitationView(BaseModel):

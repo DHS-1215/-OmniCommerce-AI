@@ -15,6 +15,7 @@ FastAPI 应用入口。
 """
 
 import logging
+from contextlib import asynccontextmanager
 
 from fastapi import Depends, FastAPI, Request
 from app.core.auth_dependencies import require_current_user
@@ -31,17 +32,31 @@ from app.core.exceptions import (
 from app.core.logging import setup_logging
 from app.core.middleware import RequestContextMiddleware
 from app.core.response import success_response
+from app.db.session import audit_engine, engine
 
 settings = get_settings()
 setup_logging(settings.log_level)
 
 logger = logging.getLogger(__name__)
 
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    try:
+        yield
+    finally:
+        try:
+            await audit_engine.dispose()
+        finally:
+            await engine.dispose()
+
+
 app = FastAPI(
     title=settings.app_name,
     version="0.1.0",
     debug=False,
     openapi_url=None,
+    lifespan=lifespan,
 )
 
 app.add_middleware(RequestContextMiddleware)

@@ -1,5 +1,7 @@
 # WS-08 Deployment 与生产验收
 
+WS-02 全局连接容量核算由总控指定 WS-08 承接，风险 OPEN，交接状态 **HANDOFF_PENDING**，接收回执待确认。生产容量结果为 **NOT VERIFIED**。签核需提供生产副本数、每副本 Worker 数、HPA 最大副本数、滚动发布 maxSurge 和新旧进程重叠上限、两池及 overflow 的实际配置、PostgreSQL max_connections 与保留连接、其他客户端连接峰值及运维和迁移预留。对照稳态与发布峰值的最大连接需求和普通角色可用容量，记录余量及配置来源，并建立连接等待、超时及池耗尽监控。专属 Case 的事务和双池证据见 [WS-02 收尾记录](WS02-POOL-CONTENTION-CLOSEOUT.md)。
+
 更新日期：2026-11-30。状态：NOT_STARTED。本文是 GOV-001 的规划交付，不代表工作组已启动或能力已验收。事实证据分级见 [基线报告](../BASELINE_REPORT.md)，统一约束见 [开发规范](../DEVELOPMENT_RULES.md)，依赖见 [工作组索引](README.md)。
 
 ## 1. 工作组目标
