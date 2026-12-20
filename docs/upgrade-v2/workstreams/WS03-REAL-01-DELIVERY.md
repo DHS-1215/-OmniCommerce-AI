@@ -32,3 +32,11 @@ WS03-PG-RUN-PROVISION-01 的历史 Run 是 `ws01st503967dd939ae2d4b4efc61f`。�
 ## 后续解除阻断
 
 需提供可用的受控 API Key 和账户 Token 注入、经认证的隔离 Case 租户、已登记的真实 Embedding 模型及可用的正式 V3 Case 路径。协调和登记问题由 WS-01 责任方处理，未获解除前不得发送真实模型请求。上述操作不需要重新确认本次 E2E 的既有授权，但仍须满足正式生命周期和审计门禁。
+
+## 环境续办记录
+
+原父 Run `ws01stf102760d42e1410c035658d6` 已通过正式 Multi-Run `prepare --run` 从 `PREPARING` 续办至 `PREPARED`；PostgreSQL 子 Run `ws01st3e5d771941fc201577b2429f` 为 `PREPARED`。宿主 CLI 在仓库外隔离环境补齐 YAML 后可以运行。父 Run 的 `create-only` 实际返回 `MOUNT_CONFIG_INVALID`：PostgreSQL 子 Run 所需的 Bootstrap 文件不存在。单独对该子 Run 执行正式 `create-only` 实际返回 `USE_PARENT_RUN`。本轮要求只处理 PostgreSQL 子组件，现有父 Run 转换会处理全部五个组件，不能通过内部调用绕过父 Run 门禁。
+
+当前未创建该子 Run 的 PostgreSQL 容器或 Case，因此没有 Case Verify、Runtime 凭据交付、ModelCallLog 数据库核验或 Cleanup 回执。Windows Secret Broker 服务检查为 STOPPED；当前执行身份不能读取其受保护安装目录，部署制品和运行时服务身份尚未核验。进程环境中的 `LLM_API_KEY` 与 `WS03_PROBE_ACCESS_TOKEN` 均为 MISSING，未读取秘密值。真实 Provider 请求数仍为 0。
+
+部署指南包含 `text-embedding-v3` 示例，但示例本身不能证明本次已获批准的模型映射、当前注册或供应商能力。后续仍须确认该目标。当前受控探针丢弃 Streaming 文本增量，报告无法证明非空增量；真实验收前须解决证据缺口，并保持现有重试和审计合同。
