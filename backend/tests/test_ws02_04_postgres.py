@@ -17,7 +17,7 @@ from app.db.session import AsyncSessionLocal
 from app.models.user import UserProfile
 from app.models.prompt import PromptTemplate, PromptVersion
 from app.llm.gateway import ModelGateway
-from app.llm.router import ModelProviderRouter
+from conftest import model_test_router
 from app.llm.schemas import ChatRequest, LLMMessage
 from app.rag.embedder import RagEmbedder
 from app.services.knowledge_service import KnowledgeService
@@ -102,16 +102,27 @@ def test_prompt_foreign_key_visibility(case_client):
 def test_original_model_error_survives_real_log_error(case_client, caplog):
     tenant = UUID(case_client.tenant)
     original = ModelGatewayException(code="UPSTREAM_FAILURE", message="upstream failure")
-    provider_name = "x" * 65
+    provider_name = "case-fault-provider"
+    observed = {"model_called": False, "database_failure": False}
 
     class Provider:
-        async def chat(self, request):
+        async def chat(self, request, *, target):
+            observed["model_called"] = True
             raise original
 
-    router = ModelProviderRouter(providers={provider_name: Provider()},
-                                 default_llm_provider_name=provider_name,
-                                 default_embedding_provider_name=provider_name)
-    gateway = ModelGateway(provider_router=router, log_service=ModelCallLogService())
+    router = model_test_router(Provider(), provider_name)
+    class FailingLogService(ModelCallLogService):
+        async def create_log(self, **kwargs):
+            # Force a real PostgreSQL varchar(128) failure during the insert.
+            kwargs["error_code"] = "x" * 129
+            try:
+                return await super().create_log(**kwargs)
+            except DBAPIError as exc:
+                assert getattr(exc.orig, "sqlstate", None) == "22001"
+                observed["database_failure"] = True
+                raise
+
+    gateway = ModelGateway(provider_router=router, log_service=FailingLogService())
 
     async def scenario():
         async with AsyncSessionLocal() as business:
@@ -122,6 +133,7 @@ def test_original_model_error_survives_real_log_error(case_client, caplog):
                 await gateway.chat(ChatRequest(tenant_id=tenant, provider=provider_name,
                     messages=[LLMMessage(role="user", content="test")]))
             assert caught.value is original and business.is_active
+            assert observed == {"model_called": True, "database_failure": True}
             await business.commit()
             async with AsyncSessionLocal() as reader:
                 assert await reader.scalar(text(

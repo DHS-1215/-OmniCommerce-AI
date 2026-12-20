@@ -11,44 +11,17 @@ import logging
 import time
 from collections.abc import AsyncIterator
 from typing import Any
+from uuid import uuid4
 
-from app.core.config import Settings, get_settings
-from app.core.exceptions import ModelGatewayException
+from app.core.exceptions import BaseAppException, ModelGatewayException
+from app.llm.base import BaseModelProvider, validate_extra_body
+from app.llm.evaluation_context import bind_model_request
 from app.llm.router import ModelProviderRouter, build_default_provider_router
-from app.llm.schemas import ChatRequest, ChatResponse, EmbeddingRequest, EmbeddingResponse
+from app.llm.schemas import ChatRequest, ChatResponse, EmbeddingRequest, EmbeddingResponse, Operation, ResolvedTarget, StreamModelReport, StreamUsageReport
 from app.llm.stream_cleanup import closing_stream
 from app.services.model_call_log_service import ModelCallLogService
 
 logger = logging.getLogger(__name__)
-
-
-def truncate_text(text: str | None, max_length: int = 500) -> str | None:
-    """
-    日志摘要截断。
-
-    禁止把完整 Prompt、完整用户隐私、完整模型输出写入日志。
-    """
-    if text is None:
-        return None
-
-    normalized = text.strip()
-    if len(normalized) <= max_length:
-        return normalized
-
-    return normalized[:max_length] + "...[truncated]"
-
-
-def summarize_messages(request: ChatRequest) -> str:
-    joined = "\n".join(
-        f"{message.role}: {message.content}"
-        for message in request.messages
-    )
-    return truncate_text(joined) or ""
-
-
-def summarize_texts(request: EmbeddingRequest) -> str:
-    joined = "\n".join(request.texts)
-    return truncate_text(joined) or ""
 
 
 def get_retry_count(exc: ModelGatewayException) -> int | None:
@@ -71,42 +44,86 @@ class ModelGateway:
 
     def __init__(
             self,
-            provider_router: ModelProviderRouter,
+            provider_router: ModelProviderRouter | None,
             log_service: ModelCallLogService | Any,
-            settings: Settings | None = None,
     ) -> None:
         self.provider_router = provider_router
         self.log_service = log_service
-        self.settings = settings or get_settings()
+
+    def _resolve(
+        self, operation: Operation, request: ChatRequest | EmbeddingRequest,
+    ) -> tuple[ResolvedTarget, BaseModelProvider]:
+        try:
+            validate_extra_body(request.extra_body)
+            router = self.provider_router
+            if router is None:
+                router = build_default_provider_router()
+            return router.resolve(operation, request.provider, request.model)
+        except BaseAppException as exc:
+            logger.info("Model request rejected operation=%s code=%s request_id=%r",
+                        operation, exc.code, (request.request_id or "")[:128])
+            raise
+
+    @staticmethod
+    def _route_metadata(
+        request: ChatRequest | EmbeddingRequest, target: ResolvedTarget, reported: str | None = None,
+    ) -> dict[str, Any]:
+        metadata = {
+            "requested_model": request.model,
+            "internal_model_id": target.internal_model_id,
+            "provider_type": target.provider_type,
+            "selection_source": target.selection_source,
+            "capability_version": target.capability_version,
+            "parameter_policy_version": target.parameter_policy_version,
+        }
+        if reported and len(reported) <= 128 and reported.isprintable():
+            metadata["provider_reported_model"] = reported
+        return metadata
+
+    async def _write_call_log(self, **values: Any) -> None:
+        if values.get("case_execution_id") is not None:
+            metadata = values.get("metadata_json", {})
+            values["metadata_json"] = {
+                key: metadata[key] for key in (
+                    "provider_type", "internal_model_id", "selection_source", "capability_version",
+                    "parameter_policy_version", "provider_reported_model", "retry_count",
+                    "stream", "chunk_count", "embedding_count",
+                ) if key in metadata
+            }
+        await self.log_service.create_log(**values)
 
     async def _record_failure(self, original_error: Exception, **values: Any) -> None:
         try:
-            await self.log_service.create_log(**values)
+            await self._write_call_log(**values)
         except Exception as log_error:
             logger.error(
-                "Model call failed (%s); recording the failure also failed (%s)",
-                type(original_error).__name__, type(log_error).__name__, exc_info=True,
+                "Model call failed (%s); recording the failure also failed (%s) "
+                "code=MODEL_AUDIT_WRITE_FAILED model_error_code=%s logical_call_id=%s",
+                type(original_error).__name__, type(log_error).__name__,
+                values["error_code"], values["logical_call_id"],
             )
             original_error.add_note(
                 f"Model failure logging failed: {type(log_error).__name__}"
             )
 
     async def chat(self, request: ChatRequest) -> ChatResponse:
-        provider = self.provider_router.get_chat_provider(request.provider)
-        model_name = request.model or self.settings.default_llm_model
+        request = bind_model_request(request)
+        identity = {"logical_call_id": uuid4(), "case_execution_id": request.evaluation_case_execution_id}
+        target, provider = self._resolve("chat", request)
         start = time.perf_counter()
 
         try:
             response = await provider.chat(
-                request.model_copy(update={"model": model_name})
+                request, target=target
             )
 
-            await self.log_service.create_log(
+            await self._write_call_log(
+                **identity,
                 tenant_id=request.tenant_id,
                 request_id=request.request_id,
                 user_id=request.user_id,
-                provider=response.provider,
-                model_name=response.model_name,
+                provider=target.provider_instance_id,
+                model_name=target.upstream_model_id,
                 model_type="llm",
                 call_type="chat",
                 prompt_template_id=request.prompt_template_id,
@@ -116,10 +133,8 @@ class ModelGateway:
                 total_tokens=response.usage.total_tokens,
                 latency_ms=response.latency_ms,
                 status="success",
-                input_summary=summarize_messages(request),
-                output_summary=truncate_text(response.content),
                 metadata_json={
-                    "raw_response_id": response.raw_response_id,
+                    **self._route_metadata(request, target, response.provider_reported_model),
                     "retry_count": 0,
                 },
             )
@@ -130,11 +145,12 @@ class ModelGateway:
             latency_ms = int((time.perf_counter() - start) * 1000)
             await self._record_failure(
                 exc,
+                **identity,
                 tenant_id=request.tenant_id,
                 request_id=request.request_id,
                 user_id=request.user_id,
-                provider=request.provider or self.settings.default_llm_provider,
-                model_name=model_name,
+                provider=target.provider_instance_id,
+                model_name=target.upstream_model_id,
                 model_type="llm",
                 call_type="chat",
                 prompt_template_id=request.prompt_template_id,
@@ -142,9 +158,8 @@ class ModelGateway:
                 latency_ms=latency_ms,
                 status="failed",
                 error_code=exc.code,
-                error_message=truncate_text(exc.message),
-                input_summary=summarize_messages(request),
                 metadata_json={
+                    **self._route_metadata(request, target),
                     "retry_count": get_retry_count(exc),
                 },
             )
@@ -154,11 +169,12 @@ class ModelGateway:
             latency_ms = int((time.perf_counter() - start) * 1000)
             await self._record_failure(
                 exc,
+                **identity,
                 tenant_id=request.tenant_id,
                 request_id=request.request_id,
                 user_id=request.user_id,
-                provider=request.provider or self.settings.default_llm_provider,
-                model_name=model_name,
+                provider=target.provider_instance_id,
+                model_name=target.upstream_model_id,
                 model_type="llm",
                 call_type="chat",
                 prompt_template_id=request.prompt_template_id,
@@ -166,8 +182,7 @@ class ModelGateway:
                 latency_ms=latency_ms,
                 status="failed",
                 error_code="MODEL_CALL_FAILED",
-                error_message=truncate_text(str(exc)),
-                input_summary=summarize_messages(request),
+                metadata_json=self._route_metadata(request, target),
             )
             raise ModelGatewayException(
                 code="MODEL_CALL_FAILED",
@@ -175,21 +190,23 @@ class ModelGateway:
             ) from exc
 
     async def embeddings(self, request: EmbeddingRequest) -> EmbeddingResponse:
-        provider = self.provider_router.get_embedding_provider(request.provider)
-        model_name = request.model or self.settings.default_embedding_model
+        request = bind_model_request(request)
+        identity = {"logical_call_id": uuid4(), "case_execution_id": request.evaluation_case_execution_id}
+        target, provider = self._resolve("embedding", request)
         start = time.perf_counter()
 
         try:
             response = await provider.embeddings(
-                request.model_copy(update={"model": model_name})
+                request, target=target
             )
 
-            await self.log_service.create_log(
+            await self._write_call_log(
+                **identity,
                 tenant_id=request.tenant_id,
                 request_id=request.request_id,
                 user_id=request.user_id,
-                provider=response.provider,
-                model_name=response.model_name,
+                provider=target.provider_instance_id,
+                model_name=target.upstream_model_id,
                 model_type="embedding",
                 call_type="embedding",
                 prompt_template_id=request.prompt_template_id,
@@ -199,10 +216,8 @@ class ModelGateway:
                 total_tokens=response.usage.total_tokens,
                 latency_ms=response.latency_ms,
                 status="success",
-                input_summary=summarize_texts(request),
-                output_summary=f"embedding_count={len(response.embeddings)}",
                 metadata_json={
-                    "raw_response_id": response.raw_response_id,
+                    **self._route_metadata(request, target, response.provider_reported_model),
                     "embedding_count": len(response.embeddings),
                     "retry_count": 0,
                 },
@@ -214,11 +229,12 @@ class ModelGateway:
             latency_ms = int((time.perf_counter() - start) * 1000)
             await self._record_failure(
                 exc,
+                **identity,
                 tenant_id=request.tenant_id,
                 request_id=request.request_id,
                 user_id=request.user_id,
-                provider=request.provider or self.settings.default_embedding_provider,
-                model_name=model_name,
+                provider=target.provider_instance_id,
+                model_name=target.upstream_model_id,
                 model_type="embedding",
                 call_type="embedding",
                 prompt_template_id=request.prompt_template_id,
@@ -226,9 +242,8 @@ class ModelGateway:
                 latency_ms=latency_ms,
                 status="failed",
                 error_code=exc.code,
-                error_message=truncate_text(exc.message),
-                input_summary=summarize_texts(request),
                 metadata_json={
+                    **self._route_metadata(request, target),
                     "retry_count": get_retry_count(exc),
                 },
             )
@@ -238,11 +253,12 @@ class ModelGateway:
             latency_ms = int((time.perf_counter() - start) * 1000)
             await self._record_failure(
                 exc,
+                **identity,
                 tenant_id=request.tenant_id,
                 request_id=request.request_id,
                 user_id=request.user_id,
-                provider=request.provider or self.settings.default_embedding_provider,
-                model_name=model_name,
+                provider=target.provider_instance_id,
+                model_name=target.upstream_model_id,
                 model_type="embedding",
                 call_type="embedding",
                 prompt_template_id=request.prompt_template_id,
@@ -250,62 +266,83 @@ class ModelGateway:
                 latency_ms=latency_ms,
                 status="failed",
                 error_code="MODEL_EMBEDDING_CALL_FAILED",
-                error_message=truncate_text(str(exc)),
-                input_summary=summarize_texts(request),
+                metadata_json=self._route_metadata(request, target),
             )
             raise ModelGatewayException(
                 code="MODEL_EMBEDDING_CALL_FAILED",
                 message="Model embedding call failed",
             ) from exc
 
-    async def stream_chat(self, request: ChatRequest) -> AsyncIterator[str]:
-        provider = self.provider_router.get_chat_provider(request.provider)
-        model_name = request.model or self.settings.default_llm_model
+    def stream_chat(self, request: ChatRequest) -> AsyncIterator[str]:
+        request = bind_model_request(request)
+        target, provider = self._resolve("stream_chat", request)
+        return self._stream_chat(request, target, provider)
+
+    async def _stream_chat(
+        self, request: ChatRequest, target: ResolvedTarget, provider: BaseModelProvider,
+    ) -> AsyncIterator[str]:
+        identity = {"logical_call_id": uuid4(), "case_execution_id": request.evaluation_case_execution_id}
         start = time.perf_counter()
-        chunks: list[str] = []
+        chunk_count = 0
+        reported_model = None
+        reported_usage = None
 
         try:
             async with closing_stream(provider.stream_chat(
-                    request.model_copy(update={"model": model_name})
+                    request, target=target
             )) as stream:
                 async for chunk in stream:
-                    chunks.append(chunk)
+                    if isinstance(chunk, StreamModelReport):
+                        reported_model = chunk.model
+                        continue
+                    if isinstance(chunk, StreamUsageReport):
+                        reported_usage = chunk
+                        continue
+                    chunk_count += 1
                     yield chunk
 
             latency_ms = int((time.perf_counter() - start) * 1000)
             try:
-                await self.log_service.create_log(
+                await self._write_call_log(
+                    **identity,
                     tenant_id=request.tenant_id,
                     request_id=request.request_id,
                     user_id=request.user_id,
-                    provider=provider.provider_name,
-                    model_name=model_name,
+                    provider=target.provider_instance_id,
+                    model_name=target.upstream_model_id,
                     model_type="llm",
                     call_type="stream_chat",
                     prompt_template_id=request.prompt_template_id,
                     prompt_version_id=request.prompt_version_id,
+                    input_tokens=reported_usage.input_tokens if reported_usage else None,
+                    output_tokens=reported_usage.output_tokens if reported_usage else None,
+                    total_tokens=reported_usage.total_tokens if reported_usage else None,
                     latency_ms=latency_ms,
                     status="success",
-                    input_summary=summarize_messages(request),
-                    output_summary=truncate_text("".join(chunks)),
                     metadata_json={
+                        **self._route_metadata(request, target, reported_model),
                         "stream": True,
-                        "chunk_count": len(chunks),
+                        "chunk_count": chunk_count,
                         "retry_count": 0,
                     },
                 )
-            except Exception:
-                logger.exception("Unable to persist successful stream model-call log")
+            except Exception as exc:
+                logger.error(
+                    "Unable to persist successful stream model-call log "
+                    "code=MODEL_AUDIT_WRITE_FAILED exception_type=%s logical_call_id=%s",
+                    type(exc).__name__, identity["logical_call_id"],
+                )
 
         except ModelGatewayException as exc:
             latency_ms = int((time.perf_counter() - start) * 1000)
             await self._record_failure(
                 exc,
+                **identity,
                 tenant_id=request.tenant_id,
                 request_id=request.request_id,
                 user_id=request.user_id,
-                provider=request.provider or self.settings.default_llm_provider,
-                model_name=model_name,
+                provider=target.provider_instance_id,
+                model_name=target.upstream_model_id,
                 model_type="llm",
                 call_type="stream_chat",
                 prompt_template_id=request.prompt_template_id,
@@ -313,12 +350,10 @@ class ModelGateway:
                 latency_ms=latency_ms,
                 status="failed",
                 error_code=exc.code,
-                error_message=truncate_text(exc.message),
-                input_summary=summarize_messages(request),
-                output_summary=truncate_text("".join(chunks)) if chunks else None,
                 metadata_json={
                     "stream": True,
-                    "chunk_count": len(chunks),
+                    "chunk_count": chunk_count,
+                    **self._route_metadata(request, target, reported_model),
                     "retry_count": get_retry_count(exc),
                 },
             )
@@ -327,11 +362,12 @@ class ModelGateway:
         except Exception as exc:
             await self._record_failure(
                 exc,
+                **identity,
                 tenant_id=request.tenant_id,
                 request_id=request.request_id,
                 user_id=request.user_id,
-                provider=request.provider or self.settings.default_llm_provider,
-                model_name=model_name,
+                provider=target.provider_instance_id,
+                model_name=target.upstream_model_id,
                 model_type="llm",
                 call_type="stream_chat",
                 prompt_template_id=request.prompt_template_id,
@@ -339,19 +375,14 @@ class ModelGateway:
                 latency_ms=int((time.perf_counter() - start) * 1000),
                 status="failed",
                 error_code="MODEL_STREAM_FAILED",
-                error_message=truncate_text(str(exc)),
-                input_summary=summarize_messages(request),
-                output_summary=truncate_text("".join(chunks)) if chunks else None,
-                metadata_json={"stream": True, "chunk_count": len(chunks)},
+                metadata_json={**self._route_metadata(request, target, reported_model),
+                               "stream": True, "chunk_count": chunk_count},
             )
             raise
 
 
 def build_model_gateway(log_service: ModelCallLogService) -> ModelGateway:
-    settings = get_settings()
-    provider_router = build_default_provider_router(settings=settings)
     return ModelGateway(
-        provider_router=provider_router,
+        provider_router=None,
         log_service=log_service,
-        settings=settings,
     )

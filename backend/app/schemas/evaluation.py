@@ -129,6 +129,10 @@ class EvaluationResultResponse(ORMBaseModel):
     tenant_id: UUID
     request_id: str | None = None
     case_id: UUID
+    run_id: UUID | None = None
+    snapshot_case_id: UUID | None = None
+    execution_status: str | None = None
+    metric_results: list[dict[str, Any]] | None = None
     run_no: str | None = None
     target_type: str
     target_id: str | None = None

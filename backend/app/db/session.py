@@ -28,11 +28,11 @@ async def _case_connection():
 
 def _create_engine(*, pool_size, max_overflow, pool_timeout):
     options = dict(pool_size=pool_size, max_overflow=max_overflow,
-                   pool_timeout=pool_timeout, pool_pre_ping=True, future=True)
+                   pool_timeout=pool_timeout, pool_pre_ping=True, future=True, hide_parameters=True)
     if case_identity is not None:
         return create_async_engine('postgresql+asyncpg://', async_creator=_case_connection,
-                                   echo=False, **options)
-    return create_async_engine(settings.database_url, echo=settings.app_debug, **options)
+                                   echo=settings.db_sql_echo, **options)
+    return create_async_engine(settings.database_url, echo=settings.db_sql_echo, **options)
 
 
 engine = _create_engine(pool_size=settings.db_business_pool_size,

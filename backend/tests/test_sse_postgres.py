@@ -6,11 +6,12 @@ from uuid import UUID, uuid4
 
 import pytest
 from sqlalchemy import event, text
+from sqlalchemy.exc import DBAPIError
 
 from app.api.v1 import llm
-from app.db.session import engine, AsyncSessionLocal
+from app.db.session import engine, audit_engine, AsyncSessionLocal
 from app.llm.gateway import ModelGateway
-from app.llm.router import ModelProviderRouter
+from conftest import model_test_router
 from app.main import app
 from app.services.model_call_log_service import ModelCallLogService
 
@@ -19,8 +20,19 @@ from app.services.model_call_log_service import ModelCallLogService
 def test_sse_pool_lifecycle(case_client, ws02_case, monkeypatch, caplog, mode):
     token = case_client.sign_in("viewer")
     tenant = UUID(case_client.tenant)
-    provider_name = "x" * 65 if mode == "log_failure" else "mock"
+    provider_name = "sse-fault-provider" if mode == "log_failure" else "mock"
     observed = {"checked_out": 0, "checkout": 0, "checkin": 0, "closed": 0}
+    fault = {"insert_attempted": False, "sqlstate": None}
+
+    class FailingLogService(ModelCallLogService):
+        async def create_log(self, **kwargs):
+            kwargs["error_code"] = "x" * 129
+            fault["insert_attempted"] = True
+            try:
+                return await super().create_log(**kwargs)
+            except DBAPIError as exc:
+                fault["sqlstate"] = getattr(exc.orig, "sqlstate", None)
+                raise
 
     def checkout(*args):
         observed["checked_out"] += 1
@@ -31,7 +43,7 @@ def test_sse_pool_lifecycle(case_client, ws02_case, monkeypatch, caplog, mode):
         observed["checkin"] += 1
 
     class Provider:
-        async def stream_chat(self, request):
+        async def stream_chat(self, request, *, target):
             try:
                 # Authentication has finished and released its connection.
                 assert observed["checked_out"] == 0
@@ -45,11 +57,10 @@ def test_sse_pool_lifecycle(case_client, ws02_case, monkeypatch, caplog, mode):
                 observed["closed"] += 1
     provider = Provider()
     provider.provider_name = provider_name
-    router = ModelProviderRouter(providers={provider_name: provider},
-                                 default_llm_provider_name=provider_name,
-                                 default_embedding_provider_name=provider_name)
+    router = model_test_router(provider, provider_name)
     monkeypatch.setattr(llm, "build_model_gateway",
-        lambda **kwargs: ModelGateway(provider_router=router, log_service=ModelCallLogService()))
+        lambda **kwargs: ModelGateway(provider_router=router, log_service=(
+            FailingLogService() if mode == "log_failure" else ModelCallLogService())))
 
     async def scenario():
         queue = asyncio.Queue()
@@ -80,6 +91,8 @@ def test_sse_pool_lifecycle(case_client, ws02_case, monkeypatch, caplog, mode):
         assert (b"[DONE]" in body) == (mode != "disconnect")
         if mode == "log_failure":
             assert "Unable to persist successful stream model-call log" in caplog.text
+            assert fault == {"insert_attempted": True, "sqlstate": "22001"}
+            print("SSE_LOG_INSERT_FAILURE", fault)
         async with AsyncSessionLocal() as reader:
             identity = (await reader.execute(text("""
                 SELECT current_database(), current_user, d.oid, d.datdba, r.oid,
@@ -102,8 +115,12 @@ def test_sse_pool_lifecycle(case_client, ws02_case, monkeypatch, caplog, mode):
 
     event.listen(engine.sync_engine, "checkout", checkout)
     event.listen(engine.sync_engine, "checkin", checkin)
+    event.listen(audit_engine.sync_engine, "checkout", checkout)
+    event.listen(audit_engine.sync_engine, "checkin", checkin)
     try:
         case_client.portal.call(scenario)
     finally:
         event.remove(engine.sync_engine, "checkout", checkout)
         event.remove(engine.sync_engine, "checkin", checkin)
+        event.remove(audit_engine.sync_engine, "checkout", checkout)
+        event.remove(audit_engine.sync_engine, "checkin", checkin)

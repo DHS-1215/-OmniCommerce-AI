@@ -12,7 +12,7 @@ IDE       :PyCharm
 import uuid
 from decimal import Decimal
 
-from sqlalchemy import ForeignKey, Index, Integer, Numeric, String, Text
+from sqlalchemy import CheckConstraint, ForeignKey, ForeignKeyConstraint, Index, Integer, Numeric, String, Text, UniqueConstraint
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -32,6 +32,9 @@ class ModelCallLog(LogBaseMixin, Base):
     """
 
     __tablename__ = "model_call_log"
+
+    case_execution_id: Mapped[uuid.UUID | None] = mapped_column()
+    logical_call_id: Mapped[uuid.UUID | None] = mapped_column()
 
     user_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),
@@ -166,6 +169,13 @@ class ModelCallLog(LogBaseMixin, Base):
     )
 
     __table_args__ = (
+        ForeignKeyConstraint(["tenant_id", "case_execution_id"],
+                             ["evaluation_case_execution.tenant_id", "evaluation_case_execution.id"],
+                             name="fk_model_log_case_execution"),
+        UniqueConstraint("logical_call_id", name="uq_model_log_logical_call"),
+        CheckConstraint("case_execution_id IS NULL OR logical_call_id IS NOT NULL",
+                        name="ck_model_log_execution_call"),
+        Index("ix_model_log_case_execution", "tenant_id", "case_execution_id"),
         Index(
             "ix_model_call_log_tenant_created_at",
             "tenant_id",

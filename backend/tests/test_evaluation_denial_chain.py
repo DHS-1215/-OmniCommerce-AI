@@ -64,10 +64,10 @@ async def test_denial_reaches_case_and_audit_failure_stops_execution(monkeypatch
     payload = AgentEvaluationRunRequest(tenant_id=tenant, agent_type="customer_service")
     if audit_failure:
         with pytest.raises(AgentAuditError):
-            await svc.run_agent_evaluation(SimpleNamespace(info={}), payload=payload)
+            await svc._run_agent_unversioned_compat(SimpleNamespace(info={}), payload=payload)
         assert persisted == []
     else:
-        result = await svc.run_agent_evaluation(SimpleNamespace(info={}), payload=payload)
+        result = await svc._run_agent_unversioned_compat(SimpleNamespace(info={}), payload=payload)
         assert (result.success_count, result.failed_count) == (0, 1)
         assert persisted[0].status == "failed"
         assert "EVALUATION_TOOL_FORBIDDEN" in persisted[0].error_message

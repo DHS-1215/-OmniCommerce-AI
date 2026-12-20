@@ -1,5 +1,9 @@
 # WS-03 LLM Gateway
 
+2026-12-20 更新：整体 IN_PROGRESS。WS03-REAL-01 已开展预检，历史 Run 实物退出码 255，真实调用 0 次。[最新交付与交接](WS03-END-TO-END-COMPLETION-01.md)。
+
+2026-12-19 当前口径：负责人批准 **WS03-IMPL-01 = ACCEPTED**；WS03-PG-VERIFY-01 七项专属 PostgreSQL 验收完成并已清理 Case，WS03-PG-RUN-PROVISION-01 的 Run 保留为 RUN_READY。WS03-REAL-01 = NOT_STARTED，WS-03 整体为 **IN_PROGRESS**。[交付、验收与遗留风险](WS03-IMPL-01-DELIVERY.md)。下方大纲日期及状态为 GOV-001 规划时的历史记录。
+
 更新日期：2026-11-30。状态：NOT_STARTED。本文是 GOV-001 的规划交付，不代表工作组已启动或能力已验收。事实证据分级见 [基线报告](../BASELINE_REPORT.md)，统一约束见 [开发规范](../DEVELOPMENT_RULES.md)，依赖见 [工作组索引](README.md)。
 
 ## 1. 工作组目标

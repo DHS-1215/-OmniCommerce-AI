@@ -53,10 +53,10 @@ async def test_independent_case_results_survive_later_failure(monkeypatch, persi
     payload = AgentEvaluationRunRequest(tenant_id=tenant, agent_type="customer_service")
     if persist_failure:
         with pytest.raises(ValueError, match="commit failed"):
-            await service.run_agent_evaluation(business, payload=payload)
+            await service._run_agent_unversioned_compat(business, payload=payload)
         assert len(persisted) == 1
     else:
-        result = await service.run_agent_evaluation(business, payload=payload)
+        result = await service._run_agent_unversioned_compat(business, payload=payload)
         assert (result.success_count, result.failed_count) == (1, 1)
         assert [item.status for item in persisted] == ["success", "failed"]
     assert all(s.closed and s.info == business.info for s in sessions)

@@ -28,7 +28,8 @@ async def finish_cleanup(awaitable, *, original=None, error_message):
             failure = exc
 
     if failure is not None and (original is not None or cancellation is not None):
-        logger.error(error_message, exc_info=(type(failure), failure, failure.__traceback__))
+        logger.error("%s code=MODEL_STREAM_CLEANUP_FAILED exception_type=%s",
+                     error_message, type(failure).__name__)
     if cancellation is not None:
         if original is not None:
             raise cancellation from original

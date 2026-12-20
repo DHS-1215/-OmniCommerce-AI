@@ -10,7 +10,14 @@ IDE       :PyCharm
 from abc import ABC, abstractmethod
 from collections.abc import AsyncIterator
 
-from app.llm.schemas import ChatRequest, ChatResponse, EmbeddingRequest, EmbeddingResponse
+from app.llm.schemas import ChatRequest, ChatResponse, EmbeddingRequest, EmbeddingResponse, ResolvedTarget, StreamModelReport, StreamUsageReport
+from app.core.exceptions import ValidationException
+
+
+def validate_extra_body(extra_body: object) -> None:
+    """The initial provider extension policy is empty, even for internal callers."""
+    if extra_body is not None and (not isinstance(extra_body, dict) or extra_body):
+        raise ValidationException("Provider extension parameters are not supported")
 
 
 class BaseModelProvider(ABC):
@@ -24,21 +31,21 @@ class BaseModelProvider(ABC):
     provider_name: str
 
     @abstractmethod
-    async def chat(self, request: ChatRequest) -> ChatResponse:
+    async def chat(self, request: ChatRequest, *, target: ResolvedTarget) -> ChatResponse:
         """
         普通 LLM 文本调用。
         """
         raise NotImplementedError
 
     @abstractmethod
-    async def embeddings(self, request: EmbeddingRequest) -> EmbeddingResponse:
+    async def embeddings(self, request: EmbeddingRequest, *, target: ResolvedTarget) -> EmbeddingResponse:
         """
         Embedding 调用。
         """
         raise NotImplementedError
 
     @abstractmethod
-    async def stream_chat(self, request: ChatRequest) -> AsyncIterator[str]:
+    async def stream_chat(self, request: ChatRequest, *, target: ResolvedTarget) -> AsyncIterator[str | StreamModelReport | StreamUsageReport]:
         """
         流式 LLM 输出。
 

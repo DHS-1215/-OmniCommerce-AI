@@ -6,7 +6,7 @@ Alembic env.py 会导入 app.models，从而触发所有模型类注册到 Base.
 """
 from app.models.auth import AuthAccount
 from app.models.agent import AgentStepLog, AgentTask, ToolCallLog
-from app.models.evaluation import EvaluationCase, EvaluationResult
+from app.models.evaluation import EvaluationCase, EvaluationDataset, EvaluationDatasetVersion, EvaluationResult, EvaluationRun
 from app.models.knowledge import KnowledgeChunk, KnowledgeDocument
 from app.models.llm import ModelCallLog
 from app.models.order import OrderInfo, OrderItem

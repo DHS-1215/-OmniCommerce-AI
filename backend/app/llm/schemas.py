@@ -8,14 +8,53 @@ IDE       :PyCharm
 """
 # 每次解决问题，我都在成长，不要着急，不要气馁！
 import uuid
+from dataclasses import dataclass
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, PrivateAttr
 
 
 ModelType = Literal["llm", "embedding", "rerank"]
 CallType = Literal["chat", "completion", "embedding", "rerank", "stream_chat"]
 ModelCallStatus = Literal["success", "failed", "timeout", "canceled"]
+
+
+Operation = Literal["chat", "stream_chat", "embedding"]
+
+
+@dataclass(frozen=True, slots=True)
+class ModelRegistration:
+    provider_instance_id: str
+    internal_model_id: str
+    upstream_model_id: str
+    supported_operations: frozenset[Operation]
+    capability_version: str = "v1"
+    parameter_policy_version: str = "v1"
+    enabled: bool = True
+
+
+@dataclass(frozen=True, slots=True)
+class ResolvedTarget:
+    provider_instance_id: str
+    provider_type: str
+    internal_model_id: str
+    upstream_model_id: str
+    operation: Operation
+    capability_version: str
+    parameter_policy_version: str
+    selection_source: Literal["explicit_pair", "provider_default", "default_provider", "default_pair"]
+
+
+@dataclass(frozen=True, slots=True)
+class StreamModelReport:
+    model: str
+
+
+@dataclass(frozen=True, slots=True)
+class StreamUsageReport:
+    input_tokens: int | None
+    output_tokens: int | None
+    total_tokens: int | None
 
 
 class LLMMessage(BaseModel):
@@ -37,6 +76,13 @@ class TokenUsage(BaseModel):
 
 
 class ModelCallContext(BaseModel):
+    _evaluation_case_execution_id: uuid.UUID | None = PrivateAttr(default=None)
+
+    @property
+    def evaluation_case_execution_id(self) -> uuid.UUID | None:
+        """Server-only context, excluded from HTTP validation and serialization."""
+        return self._evaluation_case_execution_id
+
     tenant_id: uuid.UUID = Field(..., description="租户 ID")
     user_id: uuid.UUID | None = Field(default=None, description="用户 ID")
     request_id: str | None = Field(default=None, description="请求追踪 ID")
@@ -45,6 +91,7 @@ class ModelCallContext(BaseModel):
 
 
 class ChatRequest(ModelCallContext):
+    _probe_stream_usage: bool = PrivateAttr(default=False)
     provider: str | None = Field(default=None, description="模型 Provider")
     model: str | None = Field(default=None, description="模型名称")
     messages: list[LLMMessage] = Field(..., min_length=1, description="聊天消息")
@@ -59,6 +106,7 @@ class ChatResponse(BaseModel):
     content: str = Field(..., description="模型输出文本")
     usage: TokenUsage = Field(default_factory=TokenUsage, description="Token 用量")
     latency_ms: int | None = Field(default=None, description="调用耗时")
+    provider_reported_model: str | None = Field(default=None, exclude=True)
     raw_response_id: str | None = Field(default=None, description="Provider 返回 ID")
 
 
@@ -75,4 +123,5 @@ class EmbeddingResponse(BaseModel):
     embeddings: list[list[float]] = Field(..., description="向量结果")
     usage: TokenUsage = Field(default_factory=TokenUsage, description="Token 用量")
     latency_ms: int | None = Field(default=None, description="调用耗时")
+    provider_reported_model: str | None = Field(default=None, exclude=True)
     raw_response_id: str | None = Field(default=None, description="Provider 返回 ID")

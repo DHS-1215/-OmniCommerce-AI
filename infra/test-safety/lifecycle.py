@@ -201,7 +201,7 @@ class Docker:
 
     def command(self, *args, pinned=True):
         exe = 'docker'
-        if getattr(self, 'inputs', None) is not None:
+        if getattr(self, 'inputs', None) is not None or getattr(self, 'pinned_executable', False):
             exe = str(Path(self.env['PROGRAMFILES']) / 'Docker/Docker/resources/bin/docker.exe')
             gate.require(Path(exe).is_absolute(), 'DOCKER_PATH_INVALID')
         return [exe] + (['--context', self.context] if pinned else []) + list(args)
@@ -377,7 +377,8 @@ class Docker:
             raise gate.Refused('METADATA_INVALID') from exc
         image_id = self.call('image', 'inspect', '--format', '{{.Id}}', image)
         gate.require(c.get('id') == ids[0], 'CONTAINER_ID_MISMATCH')
-        network_phase = gate.validate(run, service, c, image_id, n, v)
+        desktop_postgres = desktop_postgres_bind(service, c.get('mounts'), self)
+        network_phase = gate.validate(run, service, c, image_id, n, v, desktop_postgres=desktop_postgres)
         gate.require(network_id == network_ids[0] and n.get('id') == network_id, 'NETWORK_ID_MISMATCH')
         gate.require(bool(volume_created) and volume_created != '<no value>', 'VOLUME_CREATION_TIME_UNKNOWN')
         return {'container_id': ids[0], 'image_id': image_id, 'network_id': network_id,
@@ -624,6 +625,22 @@ def runtime_plan(manifest, backend):
     return expected
 
 
+def desktop_postgres_bind(service, mounts, backend, expected_identity=None):
+    """Allow Windows bind metadata only from the local Desktop Linux engine."""
+    if os.name != 'nt' or service != 'postgres' or not any(
+        isinstance(mount, dict) and mount.get('Type') == 'bind'
+        and re.match(r'^[dD]:[\\/]', str(mount.get('Source', '')))
+        for mount in (mounts or [])
+    ):
+        return False
+    identity = backend.identity()
+    if expected_identity is not None:
+        gate.require(identity == expected_identity, 'DOCKER_IDENTITY_CHANGED')
+    endpoint = b'npipe:////./pipe/dockerDesktopLinuxEngine'
+    return (identity['context'] == 'desktop-linux' and
+            identity['endpoint_sha256'] == hashlib.sha256(endpoint).hexdigest())
+
+
 def verify_runtime(manifest, backend, resources, prior=None):
     registered = manifest['resources']
     cid = registered['container_id']
@@ -637,7 +654,9 @@ def verify_runtime(manifest, backend, resources, prior=None):
     name = manifest['run'] + '_' + logical
     gate.require(resources['volume']['id'] == name, 'VOLUME_IDENTITY_MISMATCH')
     raw = backend.runtime_config(cid)
-    observed = gate.observed_config(raw, cid, ref, expected, backend.volume_source(name), resources['mounts'])
+    desktop_postgres = desktop_postgres_bind(manifest['service'], raw.get('Mounts'), backend, manifest['identity'])
+    observed = gate.observed_config(raw, cid, ref, expected, backend.volume_source(name), resources['mounts'],
+                                    desktop_postgres=desktop_postgres)
     gate.validate_runtime_config(expected, observed)
     return expected
 
@@ -1260,6 +1279,19 @@ def _start_run(run, context, backend_factory, store, *, resumable=False):
             release_run_lock(lock)
 
 
+def preflight_host():
+    if os.name == 'nt':
+        gate.require((3, 10) <= sys.version_info[:2] <= (3, 12), 'WS01_HOST_PYTHON_UNSUPPORTED')
+        try:
+            import pywintypes
+            import win32api
+            import win32con
+            import win32file
+            import win32security
+        except (ImportError, OSError):
+            raise gate.Refused('WS01_HOST_PYWIN32_UNAVAILABLE') from None
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest='action', required=True)
@@ -1270,6 +1302,16 @@ def main():
     p.add_argument('--run', help='Resume preparation of an existing multi-service Run')
     p = sub.add_parser('create-only'); p.add_argument('--context', required=True); p.add_argument('--run', required=True)
     p = sub.add_parser('start'); p.add_argument('--context', required=True); p.add_argument('--run', required=True); p.add_argument('--authorize-start', action='store_true')
+    p = sub.add_parser('recover-postgres')
+    for field in ('context', 'run', 'case', 'container'):
+        p.add_argument('--' + field, required=True)
+    recovery_commands = ('recover-postgres-run', 'enroll-postgres-recovery', 'review-postgres-recovery')
+    for command in recovery_commands:
+        p = sub.add_parser(command)
+        for field in ('context', 'run', 'container', 'manifest-sha256', 'recovery-id', 'baseline-case'):
+            p.add_argument('--' + field, required=True)
+        if command == 'recover-postgres-run':
+            p.add_argument('--authorize-clean-recovery', action='store_true')
     p = sub.add_parser('case')
     p.add_argument('--context', required=True)
     p.add_argument('--run', required=True)
@@ -1278,6 +1320,7 @@ def main():
     p.add_argument('operation', choices=('provision', 'verify', 'revoke', 'rotate', 'cleanup', 'recover'))
     args = parser.parse_args()
     try:
+        preflight_host()
         if args.action == 'check-state-root':
             with ExitStack() as stack:
                 pin_state_root(stack, ManifestStore())
@@ -1296,6 +1339,18 @@ def main():
                 gate.require(args.run is None, 'MULTI_RUN_REQUIRED')
                 result = prepare(args.service, args.context, local_postgres=args.authorize_local_postgres,
                                  qdrant_test_ttl=args.qdrant_test_ttl)
+        elif args.action == 'recover-postgres':
+            from postgres_run_recovery import recover
+            print(json.dumps(recover(args.run, args.case, args.container, args.context), sort_keys=True))
+            return 0
+        elif args.action in recovery_commands:
+            from postgres_recovery import recover
+            action = dict(zip(recovery_commands, ('recover', 'enroll', 'review')))[args.action]
+            result = recover(args.run, args.context, args.container, args.manifest_sha256,
+                             args.recovery_id, args.baseline_case,
+                             clean=getattr(args, 'authorize_clean_recovery', False), action=action)
+            print(json.dumps(result, sort_keys=True))
+            return 0
         elif args.action == 'start':
             result = start_run(args.run, args.context, authorized=args.authorize_start)
             if result.get('service') == 'all':

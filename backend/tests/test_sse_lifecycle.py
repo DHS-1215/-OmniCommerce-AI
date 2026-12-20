@@ -11,7 +11,7 @@ from app.core.auth_dependencies import CurrentUser, require_current_user
 from app.core.exceptions import ModelGatewayException
 from app.db.session import get_db_session
 from app.llm.gateway import ModelGateway
-from app.llm.router import ModelProviderRouter
+from conftest import model_test_router
 from app.llm.schemas import ChatRequest, LLMMessage
 from app.llm.stream_cleanup import closing_stream
 from app.llm.providers.openai_compatible import OpenAICompatibleProvider
@@ -33,7 +33,7 @@ class Provider:
         self.started = asyncio.Event()
         self.closed = 0
 
-    async def stream_chat(self, request):
+    async def stream_chat(self, request, *, target):
         try:
             self.task = asyncio.current_task()
             self.started.set()
@@ -49,11 +49,7 @@ class Provider:
 
 def gateway(provider, log):
     return ModelGateway(
-        provider_router=ModelProviderRouter(
-            providers={"fake": provider},
-            default_llm_provider_name="fake",
-            default_embedding_provider_name="fake",
-        ),
+        provider_router=model_test_router(provider, "fake"),
         log_service=log,
     )
 
@@ -154,7 +150,7 @@ async def test_normal_sse_and_success_log_failure(monkeypatch, caplog):
     tenant = uuid4()
     actor = CurrentUser(uuid4(), uuid4(), "u", "u", tenant, "viewer")
     provider = Provider()
-    log = SimpleNamespace(create_log=AsyncMock(side_effect=RuntimeError("log failed")))
+    log = SimpleNamespace(create_log=AsyncMock(side_effect=RuntimeError("WS03_SECRET_ERROR_SENTINEL")))
 
     async def user():
         return actor
@@ -173,7 +169,29 @@ async def test_normal_sse_and_success_log_failure(monkeypatch, caplog):
     assert b"first" in body and b"second" in body and b"[DONE]" in body
     assert provider.closed == 1
     assert "Unable to persist successful stream model-call log" in caplog.text
+    assert "WS03_SECRET_ERROR_SENTINEL" not in caplog.text
     log.create_log.assert_awaited_once()
+
+
+@pytest.mark.anyio
+async def test_asgi_stream_failure_aborts_with_safe_error(monkeypatch):
+    import traceback
+
+    tenant = uuid4()
+    actor = CurrentUser(uuid4(), uuid4(), "u", "u", tenant, "viewer")
+    provider = Provider(error=RuntimeError("WS03_SECRET_ERROR_SENTINEL"))
+    log = SimpleNamespace(create_log=AsyncMock())
+    monkeypatch.setitem(app.dependency_overrides, require_current_user, lambda: actor)
+    monkeypatch.setitem(app.dependency_overrides, get_db_session, lambda: SimpleNamespace(close=AsyncMock()))
+    monkeypatch.setattr(llm, "build_model_gateway", lambda **kwargs: gateway(provider, log))
+    messages = []
+    with pytest.raises(RuntimeError, match="MODEL_STREAM_FAILED") as caught:
+        await asgi_call(tenant, messages=messages)
+    assert "WS03_SECRET_ERROR_SENTINEL" not in "".join(traceback.format_exception(caught.value))
+    body = b"".join(message.get("body", b"") for message in messages)
+    assert b"first" in body and b"[DONE]" not in body
+    assert provider.closed == 1
+    assert log.create_log.await_args.kwargs["error_code"] == "MODEL_STREAM_FAILED"
 
 
 @pytest.mark.anyio
@@ -240,11 +258,12 @@ async def test_unexpected_provider_exception_preserved_when_log_fails():
 async def test_cleanup_error_does_not_replace_cancel(caplog):
     class Broken:
         async def aclose(self):
-            raise RuntimeError("close failed")
+            raise RuntimeError("WS03_SECRET_ERROR_SENTINEL")
     with pytest.raises(asyncio.CancelledError):
         async with closing_stream(Broken()):
             raise asyncio.CancelledError()
     assert "Failed to close a stream" in caplog.text
+    assert "WS03_SECRET_ERROR_SENTINEL" not in caplog.text
 
 
 @pytest.mark.anyio
@@ -335,9 +354,7 @@ async def test_provider_http_stream_and_client_close_on_disconnect(monkeypatch):
     provider = OpenAICompatibleProvider()
     provider._headers = lambda: {}
     log = SimpleNamespace(create_log=AsyncMock())
-    router = ModelProviderRouter(providers={"fake": provider},
-                                 default_llm_provider_name="fake",
-                                 default_embedding_provider_name="fake")
+    router = model_test_router(provider, "fake")
     async def user():
         return actor
     async def session():

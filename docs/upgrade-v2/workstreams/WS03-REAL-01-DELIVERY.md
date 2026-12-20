@@ -1,5 +1,7 @@
 # WS03-REAL-01 执行记录
 
+2026-12-20 更新：[WS03-END-TO-END-COMPLETION-01 交付与交接](WS03-END-TO-END-COMPLETION-01.md)。CONFIG-ALIGN-01 后 Chat 和 Streaming 均为 `qwen4-max`，Embedding 为 `text-embedding-v3`，目标 1024 维。以下旧模型和现场状态仅作历史记录。正式调用 0 次。
+
 当前状态为 **BLOCKED**。总控已批准 DashScope `openai_compatible / text-embedding-v3`，向量维度为 1024。本轮未发送真实模型请求，未创建 PostgreSQL Run 或 Case。WS-03 维持 `IN_PROGRESS`。本轮结果见[总控裁定续办](#总控裁定续办)。
 
 ## 历史目标与本轮路由

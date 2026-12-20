@@ -69,6 +69,14 @@ AUTHENTICATED 允许表中全部已知角色。ROLE_RESTRICTED 另查角色。�
 | POST | `/api/v1/evaluations/agents/run` | ROLE_RESTRICTED | admin | 账户核对请求体 | 待 WS02-03 核验 | 账户有效 |
 | GET | `/api/v1/evaluations/results` | AUTHENTICATED | admin、operator、viewer | 账户核对查询参数 | 待 WS02-03 核验 | 账户有效 |
 | GET | `/api/v1/evaluations/report` | AUTHENTICATED | admin、operator、viewer | 账户核对查询参数 | 待 WS02-03 核验 | 账户有效 |
+| POST | `/api/v1/evaluations/datasets` | ROLE_RESTRICTED | admin | 账户核对请求体 | 租户一致 | 账户有效 |
+| GET | `/api/v1/evaluations/datasets/{dataset_id}` | AUTHENTICATED | admin、operator、viewer | 账户核对查询参数 | 租户一致 | 账户有效 |
+| POST | `/api/v1/evaluations/datasets/{dataset_id}/versions` | ROLE_RESTRICTED | admin | 账户核对请求体 | Dataset 和 Case 租户一致 | 账户有效 |
+| GET | `/api/v1/evaluations/datasets/{dataset_id}/versions/{version_id}` | AUTHENTICATED | admin、operator、viewer | 账户核对查询参数 | Dataset 与版本匹配 | 账户有效 |
+| POST | `/api/v1/evaluations/runs` | ROLE_RESTRICTED | admin | 账户核对请求体 | 版本租户一致 | 账户有效 |
+| POST | `/api/v1/evaluations/runs/{run_id}/start` | ROLE_RESTRICTED | admin | 账户核对查询参数 | 仅 Run 创建者 | 仅 PENDING 可启动 |
+| GET | `/api/v1/evaluations/runs/{run_id}` | AUTHENTICATED | admin、operator、viewer | 账户核对查询参数 | 租户一致 | 账户有效 |
+| GET | `/api/v1/evaluations/runs/{run_id}/results` | AUTHENTICATED | admin、operator、viewer | 账户核对查询参数 | Run 和 Result 租户一致 | 账户有效 |
 | POST | `/api/v1/evaluations/compare/prompts` | AUTHENTICATED | admin、operator、viewer | 账户核对请求体 | 待 WS02-03 核验 | 账户有效 |
 | POST | `/api/v1/evaluations/compare/retrieval` | AUTHENTICATED | admin、operator、viewer | 账户核对请求体 | 待 WS02-03 核验 | 账户有效 |
 | GET | `/` | AUTHENTICATED | admin、operator、viewer | 账户 | 不适用 | 账户有效 |

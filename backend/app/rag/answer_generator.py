@@ -7,6 +7,7 @@ from uuid import UUID
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.llm.gateway import ModelGateway
+from app.llm.base import validate_extra_body
 from app.llm.schemas import ChatRequest, LLMMessage
 from app.schemas.prompt import PromptRenderRequest
 from app.services.prompt_service import PromptService
@@ -90,8 +91,7 @@ class RagAnswerGenerator:
         max_tokens = self._get_optional_int(model_config, "max_tokens")
 
         extra_body = model_config.get("extra_body")
-        if not isinstance(extra_body, dict):
-            extra_body = None
+        validate_extra_body(extra_body)
 
         response = await self.model_gateway.chat(
             ChatRequest(

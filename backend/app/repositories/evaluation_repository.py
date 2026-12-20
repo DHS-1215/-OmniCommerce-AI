@@ -222,6 +222,12 @@ class EvaluationRepository:
             error_message: str | None = None,
             metrics_json: dict[str, Any] | None = None,
             metadata_json: dict[str, Any] | None = None,
+            run_id: UUID | None = None,
+            snapshot_case_id: UUID | None = None,
+            case_execution_id: UUID | None = None,
+            execution_status: str | None = None,
+            result_payload: dict[str, Any] | None = None,
+            metric_results: list[dict] | None = None,
     ) -> EvaluationResult:
         """创建评测结果。"""
 
@@ -247,6 +253,12 @@ class EvaluationRepository:
             error_message=error_message,
             metrics_json=metrics_json,
             metadata_json=metadata_json,
+            run_id=run_id,
+            snapshot_case_id=snapshot_case_id,
+            case_execution_id=case_execution_id,
+            execution_status=execution_status,
+            result_payload=result_payload,
+            metric_results=metric_results,
         )
         db.add(result)
         await db.flush()

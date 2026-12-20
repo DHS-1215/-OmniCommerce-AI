@@ -126,9 +126,16 @@ def execute(run, case_id, action, context, *, peer=None, parent=None):
         gate.require(manifest.get('parent_run') == parent, 'CASE_REQUIRES_PARENT_RUN')
         lifecycle.require_reliable_locked_manifest(manifest, run, context)
         lifecycle.require_manifest(manifest, run, context, 'RUN_READY')
+        recovery = manifest.get('postgres_run_recovery')
+        gate.require(recovery is None or (isinstance(recovery, dict) and 'completed' in recovery),
+                     'POSTGRES_RUN_RECOVERY_PENDING')
         service = manifest['service']
+        recovery_managed_scope = service == 'postgres' and parent is None and manifest.get('postgres_local_cases') is True
         if service == 'postgres':
             gate.require(manifest.get('postgres_local_cases') is True, 'POSTGRES_LOCAL_CASE_NOT_ENROLLED')
+        if recovery_managed_scope:
+            from postgres_recovery import require_ready
+            require_ready(store, run)
         gate.require(manifest['version'] == 3 and service in ('redis', 'qdrant', 'opensearch', 'minio', 'postgres'),
                      'CASE_PROVIDER_UNAVAILABLE')
         backend = lifecycle.Docker(context, service, run)
@@ -143,6 +150,9 @@ def execute(run, case_id, action, context, *, peer=None, parent=None):
             lifecycle.verify_runtime(manifest, backend, observed)
             gate.require(backend.secret_identities() == manifest['secret_identities'],
                          'BOOTSTRAP_IDENTITY_CHANGED')
+            if recovery_managed_scope:
+                require_ready(store, run, backend=backend, container=resources['container_id'],
+                              manifest_sha256=lifecycle.digest(store.path(run)))
 
         if service == 'postgres':
             from postgres_v3_case import execute_postgres

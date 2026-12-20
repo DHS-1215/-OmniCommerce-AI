@@ -15,6 +15,7 @@ IDE       :PyCharm
 import re
 from dataclasses import dataclass
 from decimal import Decimal, ROUND_HALF_UP
+from functools import wraps
 from typing import Any
 
 
@@ -181,9 +182,24 @@ class MetricBundle:
         }
 
 
+class MetricCalculationError(RuntimeError):
+    """The evaluation ran but the metric calculator could not finish."""
+
+
+def _metric_calculation(fn):
+    @wraps(fn)
+    def calculate(*args, **kwargs):
+        try:
+            return fn(*args, **kwargs)
+        except Exception as exc:
+            raise MetricCalculationError(str(exc)) from exc
+    return calculate
+
+
 class EvaluationMetricCalculator:
     """评测指标计算器。"""
 
+    @_metric_calculation
     def evaluate_rag(
             self,
             *,
@@ -239,6 +255,7 @@ class EvaluationMetricCalculator:
             context_precision=context_precision,
         )
 
+    @_metric_calculation
     def evaluate_agent(
             self,
             *,

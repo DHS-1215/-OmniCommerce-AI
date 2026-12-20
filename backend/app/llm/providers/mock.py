@@ -9,12 +9,13 @@ IDE       :PyCharm
 # 每次解决问题，我都在成长，不要着急，不要气馁！
 from collections.abc import AsyncIterator
 
-from app.llm.base import BaseModelProvider
+from app.llm.base import BaseModelProvider, validate_extra_body
 from app.llm.schemas import (
     ChatRequest,
     ChatResponse,
     EmbeddingRequest,
     EmbeddingResponse,
+    ResolvedTarget,
     TokenUsage,
 )
 
@@ -31,15 +32,16 @@ class MockProvider(BaseModelProvider):
 
     provider_name = "mock"
 
-    async def chat(self, request: ChatRequest) -> ChatResponse:
+    async def chat(self, request: ChatRequest, *, target: ResolvedTarget) -> ChatResponse:
+        validate_extra_body(request.extra_body)
         user_messages = [
             message.content for message in request.messages if message.role == "user"
         ]
         last_user_message = user_messages[-1] if user_messages else ""
 
         return ChatResponse(
-            provider=self.provider_name,
-            model_name=request.model or "mock-chat-model",
+            provider=target.provider_instance_id,
+            model_name=target.upstream_model_id,
             content=f"[mock] {last_user_message}",
             usage=TokenUsage(
                 input_tokens=10,
@@ -50,7 +52,8 @@ class MockProvider(BaseModelProvider):
             raw_response_id="mock_chat_response",
         )
 
-    async def embeddings(self, request: EmbeddingRequest) -> EmbeddingResponse:
+    async def embeddings(self, request: EmbeddingRequest, *, target: ResolvedTarget) -> EmbeddingResponse:
+        validate_extra_body(request.extra_body)
         embeddings = []
 
         for index, text in enumerate(request.texts):
@@ -58,8 +61,8 @@ class MockProvider(BaseModelProvider):
             embeddings.append([base, base + 0.1, base + 0.2])
 
         return EmbeddingResponse(
-            provider=self.provider_name,
-            model_name=request.model or "mock-embedding-model",
+            provider=target.provider_instance_id,
+            model_name=target.upstream_model_id,
             embeddings=embeddings,
             usage=TokenUsage(
                 input_tokens=len(request.texts) * 5,
@@ -70,7 +73,8 @@ class MockProvider(BaseModelProvider):
             raw_response_id="mock_embedding_response",
         )
 
-    async def stream_chat(self, request: ChatRequest) -> AsyncIterator[str]:
+    async def stream_chat(self, request: ChatRequest, *, target: ResolvedTarget) -> AsyncIterator[str]:
+        validate_extra_body(request.extra_body)
         yield "[mock]"
         yield " stream"
         yield " response"

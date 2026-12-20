@@ -129,6 +129,11 @@ class ModelGatewayException(BaseAppException):
         )
 
 
+class ModelRouteException(BaseAppException):
+    def __init__(self, code: str, message: str, *, configuration: bool = False):
+        super().__init__(code=code, message=message, status_code=503 if configuration else 422)
+
+
 class AgentExecutionException(BaseAppException):
     def __init__(self, message: str = "Agent execution failed"):
         super().__init__(

@@ -3,6 +3,8 @@ from uuid import uuid4
 
 import pytest
 
+from app.llm.schemas import ResolvedTarget
+
 from app.llm.providers.openai_compatible import OpenAICompatibleProvider
 from app.llm.schemas import ChatRequest, LLMMessage
 from app.llm.stream_cleanup import closing_stream
@@ -70,7 +72,8 @@ def make_stream(monkeypatch, *, source_error=None, stream_error=None, client_err
     provider = OpenAICompatibleProvider()
     provider._headers = lambda: {}
     request = ChatRequest(tenant_id=uuid4(), messages=[LLMMessage(role="user", content="test")])
-    return provider.stream_chat(request), events
+    target = ResolvedTarget("test", "openai_compatible", "chat", "chat", "stream_chat", "v1", "v1", "explicit_pair")
+    return provider.stream_chat(request, target=target), events
 
 
 @pytest.mark.anyio

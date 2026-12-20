@@ -124,3 +124,26 @@ def test_registered_routes_match_permission_matrix():
     assert {key for key, row in zip(documented, entries) if row[3].strip() == "PUBLIC"} == {
         ("GET", "/api/v1/health"), ("POST", "/api/v1/auth/login"),
     }
+
+
+@pytest.mark.parametrize("role", ["admin", "operator", "viewer"])
+def test_llm_accepts_all_authorized_roles_and_rejects_wrong_tenant(api, monkeypatch, role):
+    from unittest.mock import AsyncMock
+
+    from app.api.v1 import llm
+    from app.llm.gateway import ModelGateway
+    from app.llm.providers.mock import MockProvider
+    from conftest import model_test_router
+
+    client, account, claims = api
+    account.role = claims["role"] = role
+    headers = {"Authorization": f"Bearer {create_access_token(claims)}"}
+    log = AsyncMock()
+    monkeypatch.setattr(llm, "build_model_gateway", lambda **_: ModelGateway(
+        model_test_router(MockProvider()), SimpleNamespace(create_log=log),
+    ))
+    payload = {"tenant_id": str(account.tenant_id), "messages": [{"role": "user", "content": "test"}]}
+    assert client.post("/api/v1/llm/chat", json=payload, headers=headers).status_code == 200
+    payload["tenant_id"] = str(uuid4())
+    assert client.post("/api/v1/llm/chat", json=payload, headers=headers).status_code == 403
+    assert log.await_count == 1

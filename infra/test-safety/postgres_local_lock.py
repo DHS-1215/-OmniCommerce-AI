@@ -10,8 +10,14 @@ import run_inputs
 
 
 @contextmanager
-def run_lock(store, run):
+def run_lock(store, run, *, role='host'):
     gate.require(isinstance(run, str) and bool(gate.RUN.fullmatch(run)), 'RUN_ID_INVALID')
+    from postgres_coordination import approved, lock, required
+    if required(run):
+        with lock(approved(run), role=role):
+            yield
+        return
+    gate.require(role == 'host', 'PG_COORDINATION_NOT_APPROVED')
     run_inputs.state_acl(store.root)
     path = store.root / (run + '.lock')
     try:

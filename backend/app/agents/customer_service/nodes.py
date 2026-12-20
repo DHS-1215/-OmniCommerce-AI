@@ -1680,7 +1680,7 @@ async def handoff_tool_node(
             category=(
                 "complaint"
                 if "投诉" in handoff_reason or "高风险" in handoff_reason
-                else "manual_handoff"
+                else "other"
             ),
             priority="high" if should_transfer else "normal",
             title="智能客服转人工",

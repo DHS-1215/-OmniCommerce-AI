@@ -12,6 +12,7 @@ import run_inputs
 from postgres_case import Case
 from postgres_local_credential import pinned as pinned_credential
 from postgres_local_lock import run_lock
+from postgres_recovery import require_ready
 
 
 @contextmanager
@@ -41,6 +42,7 @@ def verified_run(run, case_id, manifest_sha256, credential_identity, *, store=No
         lifecycle.require_manifest(manifest, run, 'desktop-linux', 'RUN_READY')
         gate.require(manifest['version'] == 3 and manifest['service'] == 'postgres',
                      'POSTGRES_RUN_REQUIRED')
+        require_ready(store, run)
         backend = backend_factory('desktop-linux', 'postgres', run)
         lifecycle.bind_inputs(stack, store, manifest, backend)
         credential_guard = stack.enter_context(pinned_credential(root, run, case_id))
@@ -66,6 +68,8 @@ def verified_run(run, case_id, manifest_sha256, credential_identity, *, store=No
             lifecycle.verify_runtime(manifest, backend, current_resources)
             gate.require(backend.secret_identities() == manifest['secret_identities'],
                          'BOOTSTRAP_IDENTITY_CHANGED')
+            require_ready(store, run, backend=backend, container=manifest['resources']['container_id'],
+                          manifest_sha256=manifest_sha256)
 
         verify()
         yield case, password, backend, verify

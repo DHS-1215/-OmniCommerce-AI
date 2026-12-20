@@ -7,7 +7,10 @@ import pytest
 
 from app.core.config import Settings
 from app.core.exceptions import ModelRouteException
-from scripts.controlled_llm_probe import ObservedAudit, ProbeError, run_probe
+from scripts.controlled_llm_probe import ObservedAudit, ProbeError, load_probe_settings, run_probe
+
+
+APPROVED_ENDPOINT = "https://ws-ywfba51dsg9nwh9w.cn-beijing.maas.aliyuncs.com/compatible-mode/v1"
 
 
 @pytest.fixture
@@ -15,6 +18,15 @@ def settings():
     return Settings(_env_file=None, JWT_SECRET_KEY="synthetic-signing-key", LLM_API_KEY="synthetic-secret",
                     DEFAULT_LLM_PROVIDER="openai_compatible", DEFAULT_LLM_MODEL="test-chat",
                     DEFAULT_EMBEDDING_PROVIDER="openai_compatible", DEFAULT_EMBEDDING_MODEL="test-vector")
+
+
+@pytest.fixture
+def ws03_settings(settings):
+    return settings.model_copy(update={
+        "llm_base_url": APPROVED_ENDPOINT,
+        "default_llm_model": "qwen4-max",
+        "default_embedding_model": "text-embedding-v3",
+    })
 
 
 @pytest.mark.parametrize("operations", [[], ["chat", "chat"], ["chat", "stream_chat", "embedding", "chat"]])
@@ -392,8 +404,9 @@ def test_stream_usage_is_written_to_model_call_log(settings, monkeypatch):
     ("usage_mismatch", ["AUDIT_USAGE_MISMATCH"]),
     ("no_usage", ["PROVIDER_USAGE_INVALID"]),
     ("provider_error", ["FAILED"]),
+    ("empty_chat", ["EMPTY_CHAT"]),
 ])
-def test_ws03_fixed_profile(settings, monkeypatch, caplog, audit_fault, expected):
+def test_ws03_fixed_profile(monkeypatch, caplog, audit_fault, expected):
     import json
 
     import httpx
@@ -401,11 +414,21 @@ def test_ws03_fixed_profile(settings, monkeypatch, caplog, audit_fault, expected
     seen = []
     stored = {}
     usage = {"prompt_tokens": 5, "completion_tokens": 2, "total_tokens": 7}
+    for name, value in {
+        "LLM_BASE_URL": APPROVED_ENDPOINT,
+        "DASHSCOPE_API_KEY": "synthetic-secret",
+        "DEFAULT_LLM_PROVIDER": "openai_compatible",
+        "DEFAULT_LLM_MODEL": "qwen4-max",
+        "DEFAULT_EMBEDDING_PROVIDER": "openai_compatible",
+        "DEFAULT_EMBEDDING_MODEL": "text-embedding-v3",
+    }.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.delenv("LLM_API_KEY", raising=False)
 
     def handler(request):
         payload = json.loads(request.content)
         assert request.headers["Authorization"] == "Bearer synthetic-secret"
-        assert request.url.host == "dashscope.aliyuncs.com"
+        assert request.url.host == "ws-ywfba51dsg9nwh9w.cn-beijing.maas.aliyuncs.com"
         seen.append((request.url.path, payload))
         if audit_fault == "provider_error":
             return httpx.Response(429, json={"error": {"message": "private-response synthetic-secret"}})
@@ -421,7 +444,7 @@ def test_ws03_fixed_profile(settings, monkeypatch, caplog, audit_fault, expected
                 'data: [DONE]\n\n'
             ))
         return httpx.Response(200, json={
-            "choices": [{"message": {"content": "private-response"}}],
+            "choices": [{"message": {"content": " " if audit_fault == "empty_chat" else "private-response"}}],
             "usage": {} if audit_fault == "no_usage" else usage,
         })
 
@@ -430,7 +453,8 @@ def test_ws03_fixed_profile(settings, monkeypatch, caplog, audit_fault, expected
             "input_tokens", "output_tokens", "total_tokens",
         )}
 
-    async def read(request_id, *_):
+    async def read(request_id, *_, expected_status="success"):
+        assert expected_status == ("failed" if audit_fault == "provider_error" else "success")
         row = dict(stored[request_id])
         if audit_fault == "usage_mismatch":
             row["total_tokens"] = 8
@@ -443,20 +467,23 @@ def test_ws03_fixed_profile(settings, monkeypatch, caplog, audit_fault, expected
     tenant = uuid4()
     readiness = AsyncMock()
     result = asyncio.run(run_probe(
-        settings.model_copy(update={"llm_base_url": "https://invalid.example"}), None, None, None,
+        load_probe_settings(ws03_live=True), None, None, None,
         live=True, authorized=True, tenant=tenant, readiness=readiness, audit_check=read,
         audit_service=SimpleNamespace(create_log=write), ws03_real_01=True,
     ))
     readiness.assert_awaited_once_with(tenant)
     assert result["calls"] == len(seen) == len(expected)
     assert [row["status"] for row in result["results"]] == expected
-    assert seen[0][1]["model"] == "qwen-turbo"
+    assert seen[0][1]["model"] == "qwen4-max"
     if audit_fault == "provider_error":
         assert result["results"][0]["error"] == "MODEL_PROVIDER_HTTP_ERROR"
+        assert result["results"][0]["failure_audit_verified"] is True
     if audit_fault is None:
+        assert result["results"][0]["chat_nonempty"] is True
         assert [row["usage"]["total_tokens"] for row in result["results"]] == [7, 7, 5]
         assert result["results"][1]["stream_nonempty_chunks"] == 1
-        assert seen[1][1]["model"] == "qwen-turbo"
+        assert result["results"][2]["returned_dimension"] == 1024
+        assert seen[1][1]["model"] == "qwen4-max"
         assert seen[1][1]["stream_options"] == {"include_usage": True}
         assert seen[2] == ("/compatible-mode/v1/embeddings", {
             "model": "text-embedding-v3", "input": ["synthetic probe"], "dimensions": 1024,
@@ -465,10 +492,45 @@ def test_ws03_fixed_profile(settings, monkeypatch, caplog, audit_fault, expected
     assert "synthetic-secret" not in str(result) + caplog.text
 
 
-def test_ws03_fixed_profile_missing_key_refuses_before_database(settings):
+def test_ws03_fixed_profile_missing_key_refuses_before_database(ws03_settings):
     ready = AsyncMock()
     with pytest.raises(ProbeError, match="LLM_API_KEY_REQUIRED"):
-        asyncio.run(run_probe(settings.model_copy(update={"llm_api_key": ""}), None, None, None,
+        asyncio.run(run_probe(ws03_settings.model_copy(update={"llm_api_key": ""}), None, None, None,
+                              live=True, authorized=True, tenant=uuid4(), readiness=ready,
+                              ws03_real_01=True))
+    ready.assert_not_awaited()
+
+
+@pytest.mark.parametrize("ws03_live,canonical,expected", [
+    (True, None, "synthetic-dashscope"),
+    (True, "synthetic-canonical", "synthetic-canonical"),
+    (True, "", ""),
+    (False, None, ""),
+])
+def test_dashscope_mapping_is_scoped_and_preserves_canonical_key(monkeypatch, ws03_live, canonical, expected):
+    from app.llm.providers.openai_compatible import OpenAICompatibleProvider
+
+    monkeypatch.setenv("DASHSCOPE_API_KEY", "synthetic-dashscope")
+    if canonical is None:
+        monkeypatch.delenv("LLM_API_KEY", raising=False)
+    else:
+        monkeypatch.setenv("LLM_API_KEY", canonical)
+    settings = load_probe_settings(ws03_live=ws03_live)
+    assert OpenAICompatibleProvider(settings).api_key == expected
+    assert "LLM_API_KEY" not in settings.model_dump(by_alias=True)
+    assert "synthetic-dashscope" not in settings.model_dump_json()
+
+
+@pytest.mark.parametrize("override,error", [
+    ({"llm_base_url": "https://dashscope.aliyuncs.com/compatible-mode/v1"}, "WS03_ENDPOINT_MISMATCH"),
+    ({"llm_base_url": APPROVED_ENDPOINT + "/unapproved"}, "WS03_ENDPOINT_MISMATCH"),
+    ({"default_llm_model": "qwen-turbo"}, "WS03_UPSTREAM_MODEL_MISMATCH"),
+    ({"default_embedding_model": "other-embedding"}, "WS03_UPSTREAM_MODEL_MISMATCH"),
+])
+def test_ws03_rejects_runtime_configuration_drift(ws03_settings, override, error):
+    ready = AsyncMock()
+    with pytest.raises(ProbeError, match=error):
+        asyncio.run(run_probe(ws03_settings.model_copy(update=override), None, None, None,
                               live=True, authorized=True, tenant=uuid4(), readiness=ready,
                               ws03_real_01=True))
     ready.assert_not_awaited()
@@ -547,3 +609,48 @@ def test_ws03_audit_receipt_checks_persisted_identity(monkeypatch, status, expec
     monkeypatch.setattr(db, "AuditSessionLocal", lambda: db_session)
     target = SimpleNamespace(provider_instance_id="openai_compatible", upstream_model_id="qwen-turbo")
     assert asyncio.run(verify_audit("test-request", uuid4(), target, "chat")) == expected
+
+@pytest.mark.parametrize("source", ["LLM_API_KEY", "DASHSCOPE_API_KEY", None])
+def test_runtime_check_is_offline_and_redacted(monkeypatch, capsys, source):
+    import json
+    import sys
+    from scripts import controlled_llm_probe as probe
+
+    monkeypatch.setattr(sys, "argv", ["probe", "--ws03-real-01", "--runtime-check"])
+    monkeypatch.setattr(probe, "verify_database", lambda *_: pytest.fail("database"))
+    monkeypatch.setattr("httpx.AsyncClient", lambda **_: pytest.fail("network"))
+    for key in ("LLM_API_KEY", "DASHSCOPE_API_KEY"):
+        monkeypatch.delenv(key, raising=False)
+    if source:
+        monkeypatch.setenv(source, "private-synthetic")
+    monkeypatch.setenv("DEFAULT_LLM_PROVIDER", "openai_compatible")
+    monkeypatch.setenv("DEFAULT_EMBEDDING_PROVIDER", "openai_compatible")
+    monkeypatch.setenv("LLM_BASE_URL", APPROVED_ENDPOINT)
+    monkeypatch.setenv("DEFAULT_LLM_MODEL", "qwen4-max")
+    monkeypatch.setenv("DEFAULT_EMBEDDING_MODEL", "text-embedding-v3")
+    prior = probe.logging.root.manager.disable
+    try:
+        assert probe.main() == (0 if source else 1)
+    finally:
+        probe.logging.disable(prior)
+    out = capsys.readouterr().out
+    assert "private-synthetic" not in out
+    result = json.loads(out)
+    if source:
+        assert result["key_source"] == source
+        assert result["adapter_match"] and result["calls"] == 0
+    else:
+        assert result["error"] == "LLM_API_KEY_REQUIRED"
+
+
+@pytest.mark.parametrize("field", ["api_key", "base_url"])
+def test_runtime_check_rejects_adapter_drift(monkeypatch, ws03_settings, field):
+    from scripts import controlled_llm_probe as probe
+
+    router = probe.build_default_provider_router(ws03_settings.model_copy(
+        update={"llm_max_retries": 0, "llm_timeout_seconds": 30}))
+    _, adapter = router.resolve("chat", None, None)
+    monkeypatch.setattr(adapter, field, "synthetic-drift")
+    monkeypatch.setattr(probe, "build_default_provider_router", lambda _: router)
+    with pytest.raises(ProbeError, match="^WS03_ADAPTER_MISMATCH$"):
+        asyncio.run(run_probe(ws03_settings, None, None, None, ws03_real_01=True))

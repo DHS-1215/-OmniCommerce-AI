@@ -1,0 +1,4 @@
+# WS-01 Windows host lifecycle CLI (CPython 3.10 through 3.12).
+pywin32==312; sys_platform == "win32"
+# PostgreSQL reconciliation imports the existing local Case modules.
+asyncpg==0.32.0

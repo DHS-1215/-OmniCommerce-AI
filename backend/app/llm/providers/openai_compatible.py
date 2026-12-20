@@ -18,13 +18,15 @@ import httpx
 
 from app.core.config import Settings, get_settings
 from app.core.exceptions import ModelGatewayException
-from app.llm.base import BaseModelProvider
+from app.llm.base import BaseModelProvider, validate_extra_body
 from app.llm.stream_cleanup import finish_cleanup
 from app.llm.schemas import (
     ChatRequest,
     ChatResponse,
     EmbeddingRequest,
     EmbeddingResponse,
+    ResolvedTarget,
+    StreamModelReport, StreamUsageReport,
     TokenUsage,
 )
 
@@ -89,15 +91,6 @@ class OpenAICompatibleProvider(BaseModelProvider):
     def _build_http_exception(response: httpx.Response) -> ModelGatewayException:
         message = f"Model provider HTTP error: {response.status_code}"
 
-        try:
-            error_body = response.json()
-            if isinstance(error_body.get("error"), dict):
-                provider_message = error_body["error"].get("message")
-                if provider_message:
-                    message = provider_message
-        except Exception:
-            pass
-
         return ModelGatewayException(
             code="MODEL_PROVIDER_HTTP_ERROR",
             message=message,
@@ -113,8 +106,6 @@ class OpenAICompatibleProvider(BaseModelProvider):
             url: str,
             json_body: dict[str, Any],
     ) -> httpx.Response:
-        last_exception: Exception | None = None
-
         for attempt in range(self.max_retries + 1):
             try:
                 async with httpx.AsyncClient(timeout=self.timeout_seconds) as client:
@@ -144,7 +135,6 @@ class OpenAICompatibleProvider(BaseModelProvider):
                 return response
 
             except httpx.TimeoutException as exc:
-                last_exception = exc
                 if attempt < self.max_retries:
                     await asyncio.sleep(0.2 * (attempt + 1))
                     continue
@@ -158,7 +148,6 @@ class OpenAICompatibleProvider(BaseModelProvider):
                 ) from exc
 
             except httpx.NetworkError as exc:
-                last_exception = exc
                 if attempt < self.max_retries:
                     await asyncio.sleep(0.2 * (attempt + 1))
                     continue
@@ -172,7 +161,6 @@ class OpenAICompatibleProvider(BaseModelProvider):
                 ) from exc
 
             except httpx.HTTPError as exc:
-                last_exception = exc
                 raise ModelGatewayException(
                     code="MODEL_PROVIDER_HTTP_ERROR",
                     message="Model provider HTTP error",
@@ -184,13 +172,11 @@ class OpenAICompatibleProvider(BaseModelProvider):
         raise ModelGatewayException(
             code="MODEL_PROVIDER_REQUEST_FAILED",
             message="Model provider request failed",
-            data={
-                "last_exception": str(last_exception),
-            },
         )
 
-    async def chat(self, request: ChatRequest) -> ChatResponse:
-        model_name = request.model or self.settings.default_llm_model
+    async def chat(self, request: ChatRequest, *, target: ResolvedTarget) -> ChatResponse:
+        validate_extra_body(request.extra_body)
+        model_name = target.upstream_model_id
 
         payload: dict[str, Any] = {
             "model": model_name,
@@ -202,8 +188,6 @@ class OpenAICompatibleProvider(BaseModelProvider):
             payload["temperature"] = request.temperature
         if request.max_tokens is not None:
             payload["max_tokens"] = request.max_tokens
-        if request.extra_body:
-            payload.update(request.extra_body)
 
         start = time.perf_counter()
 
@@ -231,23 +215,23 @@ class OpenAICompatibleProvider(BaseModelProvider):
         latency_ms = int((time.perf_counter() - start) * 1000)
 
         return ChatResponse(
-            provider=self.provider_name,
+            provider=target.provider_instance_id,
             model_name=model_name,
             content=content,
             usage=self._usage_from_response(data),
             latency_ms=latency_ms,
             raw_response_id=data.get("id"),
+            provider_reported_model=data.get("model") if isinstance(data.get("model"), str) else None,
         )
 
-    async def embeddings(self, request: EmbeddingRequest) -> EmbeddingResponse:
-        model_name = request.model or self.settings.default_embedding_model
+    async def embeddings(self, request: EmbeddingRequest, *, target: ResolvedTarget) -> EmbeddingResponse:
+        validate_extra_body(request.extra_body)
+        model_name = target.upstream_model_id
 
         payload: dict[str, Any] = {
             "model": model_name,
             "input": request.texts,
         }
-        if request.extra_body:
-            payload.update(request.extra_body)
 
         start = time.perf_counter()
 
@@ -275,29 +259,31 @@ class OpenAICompatibleProvider(BaseModelProvider):
         latency_ms = int((time.perf_counter() - start) * 1000)
 
         return EmbeddingResponse(
-            provider=self.provider_name,
+            provider=target.provider_instance_id,
             model_name=model_name,
             embeddings=embeddings,
             usage=self._usage_from_response(data),
             latency_ms=latency_ms,
             raw_response_id=data.get("id"),
+            provider_reported_model=data.get("model") if isinstance(data.get("model"), str) else None,
         )
 
-    async def stream_chat(self, request: ChatRequest) -> AsyncIterator[str]:
-        model_name = request.model or self.settings.default_llm_model
+    async def stream_chat(self, request: ChatRequest, *, target: ResolvedTarget) -> AsyncIterator[str | StreamModelReport | StreamUsageReport]:
+        validate_extra_body(request.extra_body)
+        model_name = target.upstream_model_id
 
         payload: dict[str, Any] = {
             "model": model_name,
             "messages": [message.model_dump() for message in request.messages],
             "stream": True,
         }
+        if request._probe_stream_usage:
+            payload["stream_options"] = {"include_usage": True}
 
         if request.temperature is not None:
             payload["temperature"] = request.temperature
         if request.max_tokens is not None:
             payload["max_tokens"] = request.max_tokens
-        if request.extra_body:
-            payload.update(request.extra_body)
 
         try:
             async with _preserve_stream_error(httpx.AsyncClient(timeout=self.timeout_seconds), "client") as client:
@@ -312,12 +298,15 @@ class OpenAICompatibleProvider(BaseModelProvider):
 
                     response.raise_for_status()
 
+                    reported_model = None
+                    stream_done = False
                     async for line in response.aiter_lines():
                         if not line or not line.startswith("data:"):
                             continue
 
                         data_text = line.removeprefix("data:").strip()
                         if data_text == "[DONE]":
+                            stream_done = True
                             break
 
                         try:
@@ -325,13 +314,32 @@ class OpenAICompatibleProvider(BaseModelProvider):
                         except json.JSONDecodeError:
                             continue
 
+                        usage = data.get("usage")
+                        if isinstance(usage, dict):
+                            values = [usage.get(key) for key in
+                                      ("prompt_tokens", "completion_tokens", "total_tokens")]
+                            if (any(value is not None for value in values) and
+                                    all(value is None or type(value) is int and 0 <= value <= 2147483647
+                                        for value in values)):
+                                yield StreamUsageReport(*values)
+                        model = data.get("model")
+                        if isinstance(model, str) and model != reported_model:
+                            reported_model = model
+                            yield StreamModelReport(model)
+
                         delta = (
-                            data.get("choices", [{}])[0]
+                            (data.get("choices") or [{}])[0]
                             .get("delta", {})
                             .get("content")
                         )
                         if delta:
                             yield delta
+
+                    if request._probe_stream_usage and not stream_done:
+                        raise ModelGatewayException(
+                            code="MODEL_PROVIDER_STREAM_INCOMPLETE",
+                            message="Model provider stream ended before completion",
+                        )
 
         except httpx.TimeoutException as exc:
             raise ModelGatewayException(

@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.agents.content_generation.state import ContentGenerationState
 from app.core.exceptions import BusinessException, NotFoundException
 from app.llm.gateway import ModelGateway, build_model_gateway
+from app.llm.base import validate_extra_body
 from app.llm.schemas import ChatRequest, LLMMessage
 from app.models.content_asset import ContentAsset
 from app.models.llm import ModelCallLog
@@ -254,14 +255,14 @@ class ContentGenerationService:
         model_response_summary = self._summarize_model_response(model_response)
 
         lookup_provider = (
-                model_config.get("provider")
-                or model_response_summary.get("provider")
+                model_response_summary.get("provider")
+                or model_config.get("provider")
         )
         lookup_model_name = (
-                model_config.get("model")
-                or model_config.get("model_name")
-                or model_response_summary.get("model_name")
+                model_response_summary.get("model_name")
                 or model_response_summary.get("model")
+                or model_config.get("model")
+                or model_config.get("model_name")
         )
 
         model_call_log_id = await self._find_recent_model_call_log_id(
@@ -689,6 +690,7 @@ class ContentGenerationService:
             log_service=ModelCallLogService(),
         )
 
+        validate_extra_body(model_config.get("extra_body"))
         chat_request = ChatRequest(
             tenant_id=tenant_id,
             request_id=request_id,

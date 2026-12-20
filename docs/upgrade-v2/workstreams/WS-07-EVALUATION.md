@@ -1,6 +1,10 @@
 # WS-07 Evaluation 与可观测性
 
-更新日期：2026-11-30。状态：NOT_STARTED。本文是 GOV-001 的规划交付，不代表工作组已启动或能力已验收。事实证据分级见 [基线报告](../BASELINE_REPORT.md)，统一约束见 [开发规范](../DEVELOPMENT_RULES.md)，依赖见 [工作组索引](README.md)。
+当前状态：**WS-07 PHASE-1 COMPLETED / CLOSED**，WS-07 整体保持 **IN_PROGRESS**。负责人已批准 **WS07-IMPL-01 ACCEPTED**、**WS07-IMPL-02-01、WS07-IMPL-02-02 和 WS07-IMPL-03 ACCEPTED / CLOSED**。暂停 WS-07 后续扩展，不启动新的 IMPL 任务。成果仍在工作区，未指定验收 Commit。[IMPL-01 验收](WS07-IMPL-01-ACCEPTANCE.md) · [IMPL-02-01 验收](WS07-IMPL-02-01-ACCEPTANCE.md) · [IMPL-02-02 验收](WS07-IMPL-02-02-ACCEPTANCE.md) · [IMPL-03 验收](WS07-IMPL-03-ACCEPTANCE.md)
+
+真实提交断连与首次 Run 启动同时竞争为 NOT VERIFIED，取消后 Execution 状态为 P2。原 FAILED_UNKNOWN Run 的 Bootstrap 凭据文件仍存在，撤销状态 NOT VERIFIED。[交接](WS07-IMPL-03-HANDOFF.md)
+
+以下为 2026-11-30 GOV-001 历史规划，原状态 NOT_STARTED。事实证据分级见 [基线报告](../BASELINE_REPORT.md)，统一约束见 [开发规范](../DEVELOPMENT_RULES.md)，依赖见 [工作组索引](README.md)。
 
 ## 1. 工作组目标
 

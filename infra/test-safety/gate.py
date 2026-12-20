@@ -157,7 +157,7 @@ def validate_network(run, container, network):
     return 'NETWORK_CONNECTED'
 
 
-def validate(run, service, container, image_id, network, volume):
+def validate(run, service, container, image_id, network, volume, *, desktop_postgres=False):
     require(bool(RUN.fullmatch(run)) and service in SERVICES, "TARGET_NOT_APPROVED")
     image, logical, destination = SERVICES[service]
     volname, netname = f"{run}_{logical}", f"{run}_test_data"
@@ -190,7 +190,8 @@ def validate(run, service, container, image_id, network, volume):
             path = (opensearch_mounts(run)[dest] if service == 'opensearch' else
                     ROOT / ".ws01-secrets" / run / service / Path(dest).name)
             require(m.get("Type") == "bind" and m.get("RW") is False and
-                    same_path(m.get("Source"), path, engine_source=service != 'opensearch'),
+                    same_path(m.get("Source"), path, engine_source=(
+                        service != 'opensearch' and not (service == 'postgres' and desktop_postgres))),
                     "SECRET_MOUNT_MISMATCH")
     return network_phase
 
@@ -442,7 +443,7 @@ def effective_config(item, image, image_id, run, service):
                 PortBindings={}, Mounts=mounts, ReadonlyRootfs=False, SecurityOpt=[])
 
 
-def observed_config(raw, cid, ref, expected, volume_path, registered_mounts):
+def observed_config(raw, cid, ref, expected, volume_path, registered_mounts, *, desktop_postgres=False):
     require(isinstance(raw, dict) and set(raw) == RUNTIME_CONFIG_FIELDS | {'Id', 'ImageRef'},
             'RUNTIME_CONFIG_UNKNOWN')
     result = dict(raw)
@@ -462,7 +463,8 @@ def observed_config(raw, cid, ref, expected, volume_path, registered_mounts):
                 m['Mode'] = 'rw'
         else:
             require(same_path(m['Source'], Path(wanted['Source']),
-                              engine_source=ref != SERVICES['opensearch'][0]),
+                              engine_source=(ref != SERVICES['opensearch'][0] and not (
+                                  ref == SERVICES['postgres'][0] and desktop_postgres))),
                     'RUNTIME_BIND_SOURCE_MISMATCH')
             m['Source'] = wanted['Source']
         result['Mounts'].append(m)

@@ -112,3 +112,19 @@ def prompt_client(case_client):
     })
     assert version.status_code == 200
     return client
+
+
+def model_test_router(provider, provider_id="fake"):
+    """Register a local adapter substitute with both test model operations."""
+    from app.llm.router import ModelProviderRouter, ProviderRegistration
+    from app.llm.schemas import ModelRegistration
+
+    names = {"chat": "fake-chat-model", "stream_chat": "fake-chat-model",
+             "embedding": "fake-embedding-model"}
+    return ModelProviderRouter(
+        [ProviderRegistration(provider_id, "mock", "v1", provider)],
+        [ModelRegistration(provider_id, names["chat"], names["chat"], frozenset({"chat", "stream_chat"})),
+         ModelRegistration(provider_id, names["embedding"], names["embedding"], frozenset({"embedding"}))],
+        dict.fromkeys(names, provider_id),
+        {(provider_id, operation): model for operation, model in names.items()},
+    )

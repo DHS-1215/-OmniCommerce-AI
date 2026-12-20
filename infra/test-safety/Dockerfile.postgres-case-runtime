@@ -1,0 +1,6 @@
+FROM python:3.11-slim@sha256:233de06753d30d120b1a3ce359d8d3be8bda78524cd8f520c99883bfe33964cf
+COPY broker-requirements.txt /opt/ws01/broker-requirements.txt
+RUN python -m pip install --no-cache-dir --only-binary=:all: -r /opt/ws01/broker-requirements.txt asyncpg==0.32.0
+COPY postgres_case.py postgres_case_credentials.py secret_broker.py secret_broker_transport.py postgres_case_runtime.py /opt/ws01/
+USER 65532:65532
+CMD ["python", "-I", "-B", "-c", "import time; time.sleep(3600)"]

@@ -15,7 +15,35 @@ from sqlalchemy import select
 
 from app.db.session import AuditSessionLocal
 from app.models.llm import ModelCallLog
+from app.models.evaluation import EvaluationCaseExecution
 from app.models.prompt import PromptTemplate, PromptVersion
+
+
+class InvalidModelLogPromptReference(ValueError):
+    """An audit reference did not resolve within the authorized tenant."""
+
+
+async def validate_model_log_prompt_reference(
+        session, *, tenant_id: uuid.UUID, prompt_template_id: uuid.UUID | None,
+        prompt_version_id: uuid.UUID | None,
+) -> None:
+    if prompt_version_id is not None:
+        statement = (
+            select(PromptVersion.id)
+            .join(PromptTemplate, PromptTemplate.id == PromptVersion.template_id)
+            .where(PromptVersion.id == prompt_version_id, PromptVersion.tenant_id == tenant_id,
+                   PromptTemplate.tenant_id == tenant_id)
+        )
+        if prompt_template_id is not None:
+            statement = statement.where(PromptVersion.template_id == prompt_template_id)
+    elif prompt_template_id is not None:
+        statement = select(PromptTemplate.id).where(
+            PromptTemplate.id == prompt_template_id, PromptTemplate.tenant_id == tenant_id,
+        )
+    else:
+        return
+    if await session.scalar(statement) is None:
+        raise InvalidModelLogPromptReference("Model log prompt reference is not independently visible")
 
 
 class ModelCallLogService:
@@ -49,11 +77,12 @@ class ModelCallLogService:
             currency: str | None = None,
             latency_ms: int | None = None,
             error_code: str | None = None,
-            error_message: str | None = None,
-            input_summary: str | None = None,
-            output_summary: str | None = None,
             metadata_json: dict[str, Any] | None = None,
+            case_execution_id: uuid.UUID | None = None,
+            logical_call_id: uuid.UUID | None = None,
     ) -> ModelCallLog:
+        if case_execution_id is not None and logical_call_id is None:
+            raise ValueError("Evaluation audit requires a logical call ID")
         log = ModelCallLog(
             tenant_id=tenant_id,
             request_id=request_id,
@@ -72,23 +101,26 @@ class ModelCallLogService:
             latency_ms=latency_ms,
             status=status,
             error_code=error_code,
-            error_message=error_message,
-            input_summary=input_summary,
-            output_summary=output_summary,
             metadata_json=metadata_json,
+            case_execution_id=case_execution_id,
+            logical_call_id=logical_call_id if logical_call_id is not None else uuid.uuid4(),
         )
 
         # This session owns only the model-call record. Prompt foreign keys must
         # already be committed and visible to an independent transaction.
         async with self.session_factory() as session:
-            for model, identifier in (
-                (PromptTemplate, prompt_template_id),
-                (PromptVersion, prompt_version_id),
-            ):
-                if identifier is not None and await session.scalar(
-                    select(model.id).where(model.id == identifier)
-                ) is None:
-                    raise ValueError("Model log prompt reference is not independently visible")
+            if case_execution_id is not None:
+                execution = await session.scalar(select(EvaluationCaseExecution.id).where(
+                    EvaluationCaseExecution.id == case_execution_id,
+                    EvaluationCaseExecution.tenant_id == tenant_id,
+                    EvaluationCaseExecution.status == "RUNNING",
+                ))
+                if execution is None:
+                    raise ValueError("No active Evaluation Case execution for tenant")
+            await validate_model_log_prompt_reference(
+                session, tenant_id=tenant_id, prompt_template_id=prompt_template_id,
+                prompt_version_id=prompt_version_id,
+            )
             session.add(log)
             try:
                 await session.flush()

@@ -99,7 +99,7 @@ async def test_mixed_run_reports_attempted_evaluated_and_null_scores(monkeypatch
         ({}, {"score": None, "agent_task_success_rate": None}, 1, "EVALUATION_OUTCOME_UNDETERMINED: handoff"),
     ])
     monkeypatch.setattr(evaluation_service, "AsyncSessionLocal", CaseSession)
-    result = await svc.run_agent_evaluation(SimpleNamespace(info={}), payload=AgentEvaluationRunRequest(tenant_id=uuid4(), agent_type="customer_service"))
+    result = await svc._run_agent_unversioned_compat(SimpleNamespace(info={}), payload=AgentEvaluationRunRequest(tenant_id=uuid4(), agent_type="customer_service"))
     assert (result.total, result.attempted_count, result.evaluated_count, result.success_count, result.failed_count, result.undetermined_count) == (3, 3, 2, 1, 1, 1)
     assert result.results[2].score is None and result.results[2].agent_task_success_rate is None
     assert result.model_dump()["evaluated_count"] == 2
@@ -143,7 +143,7 @@ async def test_unsupported_required_tools_cannot_turn_task_success_into_case_suc
     svc = EvaluationService()
     svc._load_cases = AsyncMock(return_value=[case])
     svc.repository.create_result = AsyncMock(side_effect=create)
-    result = await svc.run_agent_evaluation(SimpleNamespace(info={}), payload=AgentEvaluationRunRequest(tenant_id=uuid4(), agent_type="customer_service"))
+    result = await svc._run_agent_unversioned_compat(SimpleNamespace(info={}), payload=AgentEvaluationRunRequest(tenant_id=uuid4(), agent_type="customer_service"))
     assert result.failed_count == 1 and result.success_count == 0
     assert "required_tools" in result.results[0].error_message
 

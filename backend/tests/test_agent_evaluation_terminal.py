@@ -82,7 +82,7 @@ async def test_audited_terminal_maps_to_case(monkeypatch, agent_type, service_na
     case = SimpleNamespace(id=uuid4(), case_no="1", case_type="agent", input_json={"message": "hello"}, metadata_json={}, expected_output_json={}, reference_context_json={})
     svc._load_cases = AsyncMock(return_value=[case])
     svc.repository.create_result = AsyncMock(side_effect=persist)
-    result = await svc.run_agent_evaluation(SimpleNamespace(info={}), payload=AgentEvaluationRunRequest(tenant_id=tenant, agent_type=agent_type))
+    result = await svc._run_agent_unversioned_compat(SimpleNamespace(info={}), payload=AgentEvaluationRunRequest(tenant_id=tenant, agent_type=agent_type))
     assert result.results[0].status == terminal
     assert bool(result.results[0].error_message) == (terminal == "failed")
     assert float(result.results[0].agent_task_success_rate) == (0 if terminal == "failed" else 1)

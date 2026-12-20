@@ -1,6 +1,6 @@
 # WS-01 Infrastructure 与安全测试基础
 
-治理规划基线为 2026-11-30。当前执行状态见文末的 FINAL-08 记录。事实证据分级见 [基线报告](../BASELINE_REPORT.md)，统一约束见 [开发规范](../DEVELOPMENT_RULES.md)，依赖见 [工作组索引](README.md)。
+治理规划基线为 2026-11-30。当前执行状态见文末的最终负责人验收记录。事实证据分级见 [基线报告](../BASELINE_REPORT.md)，统一约束见 [开发规范](../DEVELOPMENT_RULES.md)，依赖见 [工作组索引](README.md)。
 
 ## 1. 工作组目标
 
@@ -231,3 +231,17 @@ PostgreSQL 核验回执须完整提供集群、Case、代次和三个 OID。验�
 按三次测试 Run 的精确身份独立查询 11 个组件，容器、辅助容器、网络、卷、引导材料和 Case 凭据残留均为零，见 `ws01-final-08-r1-cleanup.log`。父 Run Manifest 的 `RUN_READY` 表示已完成的历史启动核验。是否仍在线由实际资源查询判定，回收证据以 Case `CLEANED` 和独立资源查询为准。
 
 三项 P1 均已取得对应真实 Docker 证据。WS-01 重新提交 `PENDING_ACCEPTANCE`，等待负责人复审。
+
+## WS-01 最终负责人验收与关闭
+
+最终状态：`ACCEPTED`。批准日期：2026-12-12。批准主体：项目负责人。
+
+PostgreSQL、Redis、Qdrant、OpenSearch 和 MinIO 均已接入正式 V3 Case 生命周期，完成统一协调、A/B 隔离、授权撤销与凭据换代、异常恢复及资源清理验收。
+
+- FINAL-08：299 passed、9 skipped、0 failed、0 errors；FINAL-08-R1：175 passed、0 skipped、0 failed、0 errors。
+- FINAL-08-R1 三项 P1 全部关闭；LOCK-01 已关闭；最终独立复审和 `BOOTSTRAP_CLEANUP_VERIFIED` 已完成。
+- Docker 资源独立清理核验及 PostgreSQL 三 OID 身份恢复验证已完成。历史运行和清理证据见上文 FINAL-08 与 FINAL-08-R1 记录。
+- FINAL-08 九项 PostgreSQL 原生 Socket 测试因需要显式配置 disposable PostgreSQL 16 Socket 而跳过。历史 PostgreSQL 16.15 的 20 项通过记录仅为 `HISTORICAL_EVIDENCE_MATCHED`，不能视为当前版本直接执行通过。
+- 早期无所有者证明的锁仍需人工复核；Docker 创建资源集合缺失或不完整时继续失败关闭。这些是保留的安全策略，不作为未解决 P1。
+
+WS-01 原定建设目标已经完成并通过负责人验收。后续不再分配 WS-01 新建设任务；任何新的基础设施需求应通过新的工作组任务或正式变更申请处理。

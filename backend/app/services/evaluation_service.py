@@ -243,8 +243,19 @@ class EvaluationService:
             *,
             payload: RagEvaluationRunRequest,
             request_id: str | None = None,
+            idempotency_key: str | None = None,
     ) -> EvaluationRunResponse:
-        """执行 RAG 评测。"""
+        """执行带版本快照的 RAG 评测。"""
+        from app.services.evaluation_run_service import EvaluationRunService
+        return await EvaluationRunService(self).execute_legacy(
+            db, payload, request_id, kind="rag", idempotency_key=idempotency_key,
+        )
+
+    async def _run_rag_unversioned_compat(
+            self, db: AsyncSession, *, payload: RagEvaluationRunRequest,
+            request_id: str | None = None,
+    ) -> EvaluationRunResponse:
+        """内部历史合同回归路径，不供业务入口调用。"""
 
         cases = await self._load_cases(
             db,
@@ -349,8 +360,19 @@ class EvaluationService:
             *,
             payload: AgentEvaluationRunRequest,
             request_id: str | None = None,
+            idempotency_key: str | None = None,
     ) -> EvaluationRunResponse:
-        """执行 Agent 评测。"""
+        """执行带版本快照的 Agent 评测。"""
+        from app.services.evaluation_run_service import EvaluationRunService
+        return await EvaluationRunService(self).execute_legacy(
+            db, payload, request_id, kind="agent", idempotency_key=idempotency_key,
+        )
+
+    async def _run_agent_unversioned_compat(
+            self, db: AsyncSession, *, payload: AgentEvaluationRunRequest,
+            request_id: str | None = None,
+    ) -> EvaluationRunResponse:
+        """内部历史合同回归路径，不供业务入口调用。"""
 
         case_type = self._agent_case_type(payload.agent_type)
         cases = await self._load_cases(

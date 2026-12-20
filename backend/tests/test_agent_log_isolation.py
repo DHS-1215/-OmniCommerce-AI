@@ -271,7 +271,7 @@ async def test_evaluation_does_not_hide_critical_audit_failure(monkeypatch):
     monkeypatch.setattr("app.services.evaluation_service.AsyncSessionLocal", CaseSession)
     db = SimpleNamespace(info={}, rollback=AsyncMock(), commit=AsyncMock())
     with pytest.raises(AgentAuditError):
-        await service.run_agent_evaluation(db, payload=AgentEvaluationRunRequest(
+        await service._run_agent_unversioned_compat(db, payload=AgentEvaluationRunRequest(
             tenant_id=uuid4(), agent_type="customer_service"))
     service.agent_evaluator.run_case.assert_awaited_once()
     db.rollback.assert_not_awaited()

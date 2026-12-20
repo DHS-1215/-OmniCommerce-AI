@@ -42,6 +42,8 @@ logger = logging.getLogger(__name__)
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
+    from app.llm.router import build_default_provider_router
+    build_default_provider_router(settings)
     try:
         yield
     finally:

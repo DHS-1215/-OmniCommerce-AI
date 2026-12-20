@@ -25,8 +25,63 @@ from app.schemas.evaluation import (
     RetrievalCompareRequest,
 )
 from app.services.evaluation_service import EvaluationService
+from app.schemas.evaluation_run import DatasetCreate, DatasetVersionCreate, RunCreate
+from app.services.evaluation_run_service import EvaluationRunService
 
 router = APIRouter(dependencies=[Depends(bind_principal)])
+
+
+def _run_service():
+    return EvaluationRunService(EvaluationService())
+
+
+@router.post("/datasets", dependencies=[Depends(require_roles("admin"))])
+async def create_dataset(payload: DatasetCreate, db: AsyncSession = Depends(get_db_session)):
+    return success_response(data=await _run_service().create_dataset(db, payload.tenant_id, payload.name))
+
+
+@router.get("/datasets/{dataset_id}")
+async def get_dataset(dataset_id: UUID, tenant_id: UUID, db: AsyncSession = Depends(get_db_session)):
+    return success_response(data=await _run_service().get_dataset(db, tenant_id, dataset_id))
+
+
+@router.post("/datasets/{dataset_id}/versions", dependencies=[Depends(require_roles("admin"))])
+async def publish_dataset_version(dataset_id: UUID, payload: DatasetVersionCreate,
+                                  db: AsyncSession = Depends(get_db_session)):
+    result = await _run_service().create_version(db, payload.tenant_id, dataset_id, payload.case_ids)
+    return success_response(data=result)
+
+
+@router.get("/datasets/{dataset_id}/versions/{version_id}")
+async def get_dataset_version(dataset_id: UUID, version_id: UUID, tenant_id: UUID,
+                              db: AsyncSession = Depends(get_db_session)):
+    return success_response(data=await _run_service().get_version(db, tenant_id, dataset_id, version_id))
+
+
+@router.post("/runs", dependencies=[Depends(require_roles("admin"))])
+async def create_run(payload: RunCreate, db: AsyncSession = Depends(get_db_session)):
+    return success_response(data=await _run_service().create_run(db, payload))
+
+
+@router.post("/runs/{run_id}/start", dependencies=[Depends(require_roles("admin"))])
+async def start_run(run_id: UUID, tenant_id: UUID, request: Request,
+                    db: AsyncSession = Depends(get_db_session)):
+    request_id = getattr(request.state, "request_id", None)
+    result = await _run_service().start_run(db, tenant_id, run_id, request_id)
+    return success_response(data=result, request_id=request_id)
+
+
+@router.get("/runs/{run_id}")
+async def get_run(run_id: UUID, tenant_id: UUID, include_statistics: bool = False,
+                  db: AsyncSession = Depends(get_db_session)):
+    return success_response(data=await _run_service().get_run(
+        db, tenant_id, run_id, include_statistics=include_statistics,
+    ))
+
+
+@router.get("/runs/{run_id}/results")
+async def get_run_results(run_id: UUID, tenant_id: UUID, db: AsyncSession = Depends(get_db_session)):
+    return success_response(data=await _run_service().get_run_results(db, tenant_id, run_id))
 
 
 @router.post("/cases")
@@ -171,6 +226,7 @@ async def run_rag_evaluation(
         db,
         payload=payload,
         request_id=request_id,
+        idempotency_key=request.headers.get("Idempotency-Key"),
     )
     return success_response(
         data=result,
@@ -199,6 +255,7 @@ async def run_agent_evaluation(
         db,
         payload=payload,
         request_id=request_id,
+        idempotency_key=request.headers.get("Idempotency-Key"),
     )
     return success_response(
         data=result,

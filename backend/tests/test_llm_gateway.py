@@ -14,8 +14,8 @@ import pytest
 
 from app.core.exceptions import ModelGatewayException
 from app.llm.base import BaseModelProvider
-from app.llm.gateway import ModelGateway, truncate_text
-from app.llm.router import ModelProviderRouter
+from app.llm.gateway import ModelGateway
+from conftest import model_test_router
 from app.llm.schemas import (
     ChatRequest,
     ChatResponse,
@@ -34,10 +34,10 @@ def anyio_backend():
 class FakeProvider(BaseModelProvider):
     provider_name = "fake"
 
-    async def chat(self, request: ChatRequest) -> ChatResponse:
+    async def chat(self, request: ChatRequest, *, target) -> ChatResponse:
         return ChatResponse(
             provider=self.provider_name,
-            model_name=request.model or "fake-chat-model",
+            model_name=target.upstream_model_id,
             content="fake answer",
             usage=TokenUsage(
                 input_tokens=3,
@@ -48,10 +48,10 @@ class FakeProvider(BaseModelProvider):
             raw_response_id="resp_fake_001",
         )
 
-    async def embeddings(self, request: EmbeddingRequest) -> EmbeddingResponse:
+    async def embeddings(self, request: EmbeddingRequest, *, target) -> EmbeddingResponse:
         return EmbeddingResponse(
             provider=self.provider_name,
-            model_name=request.model or "fake-embedding-model",
+            model_name=target.upstream_model_id,
             embeddings=[[0.1, 0.2, 0.3] for _ in request.texts],
             usage=TokenUsage(
                 input_tokens=4,
@@ -62,14 +62,14 @@ class FakeProvider(BaseModelProvider):
             raw_response_id="emb_fake_001",
         )
 
-    async def stream_chat(self, request: ChatRequest) -> AsyncIterator[str]:
+    async def stream_chat(self, request: ChatRequest, *, target) -> AsyncIterator[str]:
         yield "hello"
         yield " "
         yield "world"
 
 
 class FailedProvider(FakeProvider):
-    async def chat(self, request: ChatRequest) -> ChatResponse:
+    async def chat(self, request: ChatRequest, *, target) -> ChatResponse:
         raise ModelGatewayException(
             code="MODEL_PROVIDER_TIMEOUT",
             message="timeout",
@@ -92,11 +92,7 @@ def build_gateway(
         provider: BaseModelProvider,
         log_service: MemoryLogService,
 ) -> ModelGateway:
-    provider_router = ModelProviderRouter(
-        providers={provider.provider_name: provider},
-        default_llm_provider_name=provider.provider_name,
-        default_embedding_provider_name=provider.provider_name,
-    )
+    provider_router = model_test_router(provider, provider.provider_name)
     return ModelGateway(
         provider_router=provider_router,
         log_service=log_service,
@@ -217,11 +213,7 @@ async def test_gateway_should_use_default_chat_and_embedding_provider_separately
     log_service = MemoryLogService()
 
     mock_provider = FakeProvider()
-    provider_router = ModelProviderRouter(
-        providers={"fake": mock_provider},
-        default_llm_provider_name="fake",
-        default_embedding_provider_name="fake",
-    )
+    provider_router = model_test_router(mock_provider, "fake")
     gateway = ModelGateway(
         provider_router=provider_router,
         log_service=log_service,
@@ -246,12 +238,3 @@ async def test_gateway_should_use_default_chat_and_embedding_provider_separately
     assert chat_result.provider == "fake"
     assert embedding_result.provider == "fake"
     assert len(log_service.records) == 2
-
-
-def test_truncate_text_should_limit_long_text():
-    text = "a" * 600
-    result = truncate_text(text, max_length=100)
-
-    assert result is not None
-    assert len(result) > 100
-    assert result.endswith("...[truncated]")

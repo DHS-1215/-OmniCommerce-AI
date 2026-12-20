@@ -253,19 +253,27 @@ python -m pytest tests/ -q
 
 真实模型 smoke test 不纳入默认 pytest。
 
-默认开发和测试使用：
+普通 `docker-compose.yml` 从启动 Compose 的进程环境或 Compose 的环境文件插值。可使用项目根目录的本地 `.env` 或显式指定 `docker compose --env-file <文件>`。后端直接运行时使用进程环境及工作目录下的 `.env.example`，不会自动读取 `backend/.env`。仓库默认配置为：
 
 ~~~env
 DEFAULT_LLM_PROVIDER=mock
 DEFAULT_LLM_MODEL=mock-chat-model
+DEFAULT_EMBEDDING_PROVIDER=mock
+DEFAULT_EMBEDDING_MODEL=mock-embedding-model
+LLM_ADDITIONAL_MODELS=[]
+LLM_PROVIDER_DEFAULT_MODELS={}
+LLM_DISABLED_OPERATIONS=[]
 ~~~
 
-真实模型 smoke test 前，backend 容器必须切换为：
+获准执行真实模型 smoke test 后，可以仅切换 Chat / Streaming 默认项，并显式保留 Mock Chat。以下为 Compose 环境文件的配置示例：
 
 ~~~env
 DEFAULT_LLM_PROVIDER=openai_compatible
 DEFAULT_LLM_MODEL=qwen-turbo
-LLM_BASE_URL=https://dashscope.aliyuncs.com/compatible-mode/v1
+DEFAULT_EMBEDDING_PROVIDER=mock
+DEFAULT_EMBEDDING_MODEL=mock-embedding-model
+LLM_ADDITIONAL_MODELS=[{"provider_instance_id":"mock","internal_model_id":"mock-chat-model","upstream_model_id":"mock-chat-model","supported_operations":["chat","stream_chat"]}]
+LLM_PROVIDER_DEFAULT_MODELS={"mock":{"chat":"mock-chat-model","stream_chat":"mock-chat-model"}}
 LLM_API_KEY=用户本地自己的 API Key
 ~~~
 
@@ -285,7 +293,7 @@ docker compose up -d --build backend
 docker compose exec backend sh -lc "env | grep -E 'DEFAULT_LLM|LLM_BASE_URL|LLM_API_KEY|REAL_LLM' | sed -E 's#^(LLM_API_KEY=).*#\1***MASKED***#'"
 ~~~
 
-如果 `DEFAULT_LLM_PROVIDER=mock`，则业务链路仍会走 mock。
+未指定 Provider 和 Model 的 Chat / Streaming 调用使用全局默认。显式指定两者时需要精确登记；只指定 Provider 时需要该 Provider 对应操作的默认项。仅指定 Model 时在该操作的全局默认 Provider 下查找。未登记的模型、缺少的映射和禁用的操作均会被拒绝。无效或重复登记、无效默认引用会阻止应用启动。不要在额外模型列表中重复登记已由全局默认自动登记的 Provider / Model 对。
 
 还需要检查 active Prompt 的模型配置：
 
@@ -302,7 +310,7 @@ docker compose exec postgres psql -U omni -d omni_ai -c "select pt.scene, pt.tem
 }
 ~~~
 
-那么 RAG、客服政策问答、内容生成仍会走 mock，即使 backend 容器的 `DEFAULT_LLM_PROVIDER` 已经是 `openai_compatible`。
+上述显式组合仅在 Mock Chat 已登记时继续走 Mock。仅切换全局默认会移除原先由默认配置自动登记的 Mock Chat；此时保留该 Prompt 配置的调用会被拒绝，直到明确登记该组合。
 
 执行 smoke test：
 
@@ -582,11 +590,7 @@ RuntimeWarning: coroutine 'Connection._cancel' was never awaited
 RAG_VECTOR_SIZE=3
 ~~~
 
-如果切换真实 embedding 模型，需要同步调整：
-
-- `RAG_VECTOR_SIZE`
-- Qdrant collection
-- 已有向量数据重建
+更换 Embedding 模型前，必须验证目标向量维度、现有索引兼容性，以及入库与检索使用的模型是否一致。即使维度相同，也需验证向量空间是否兼容。先制定重新 Embedding、独立索引切换和回退方案，在隔离索引验证后再申请切换。仅保留 Mock Embedding 调用路由时，若 Mock 已不再是全局默认，可在 `LLM_ADDITIONAL_MODELS` 显式登记 `mock / mock-embedding-model` 和 `embedding` 能力；如有仅指定 Mock Provider 的调用，再为它配置 `embedding` 专属默认。此次部署配置兼容修复保留现有 `RAG_VECTOR_SIZE` 和 Collection。
 
 ### 11.6 MinIO 与 PostgreSQL 不是强事务
 

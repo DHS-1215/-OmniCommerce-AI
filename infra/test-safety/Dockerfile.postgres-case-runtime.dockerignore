@@ -1,0 +1,8 @@
+**
+!Dockerfile.postgres-case-runtime
+!broker-requirements.txt
+!postgres_case.py
+!postgres_case_credentials.py
+!postgres_case_runtime.py
+!secret_broker.py
+!secret_broker_transport.py

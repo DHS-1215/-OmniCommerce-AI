@@ -1,0 +1,23 @@
+{
+  "service": "WS01IdentityLab_9db427a1",
+  "registration": "0dd5bc676f314d46a806ae040ec7aa2a",
+  "owner": "S-1-5-18",
+  "daclPresent": true,
+  "daclProtected": true,
+  "nullDacl": false,
+  "aces": [
+    {
+      "index": 0, "type": "AccessAllowed", "flags": 0, "sid": "S-1-5-18",
+      "expectedMask": "0x10000000", "actualMask": "0x000F01FF"
+    },
+    {
+      "index": 1, "type": "AccessAllowed", "flags": 0, "sid": "S-1-5-32-544",
+      "expectedMask": "0x10000000", "actualMask": "0x000F01FF"
+    },
+    {
+      "index": 2, "type": "AccessAllowed", "flags": 0,
+      "sid": "S-1-5-21-132827112-4062629672-303359464-1001",
+      "expectedMask": "0x00000005", "actualMask": "0x00000005"
+    }
+  ]
+}

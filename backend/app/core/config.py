@@ -8,8 +8,11 @@ IDE       :PyCharm
 from functools import lru_cache
 from typing import Literal
 
-from pydantic import Field, model_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+from app.llm.schemas import ModelRegistration
 
 
 class Settings(BaseSettings):
@@ -38,6 +41,7 @@ class Settings(BaseSettings):
     )
     # Per-process hard budget: deployment must also account for replicas,
     # workers, rolling overlap and non-application connections.
+    db_sql_echo: bool = Field(default=False, alias="DB_SQL_ECHO")
     db_worker_connection_budget: int = Field(default=15, ge=2, alias="DB_WORKER_CONNECTION_BUDGET")
     db_business_pool_size: int = Field(default=10, ge=1, alias="DB_BUSINESS_POOL_SIZE")
     db_business_max_overflow: int = Field(default=0, ge=0, alias="DB_BUSINESS_MAX_OVERFLOW")
@@ -83,6 +87,13 @@ class Settings(BaseSettings):
         alias="DEFAULT_EMBEDDING_MODEL",
     )
 
+    llm_registry_version: str = Field(default="v1", alias="LLM_REGISTRY_VERSION")
+    llm_additional_models: list[ModelRegistration] = Field(default_factory=list, alias="LLM_ADDITIONAL_MODELS")
+    llm_disabled_providers: list[str] = Field(default_factory=list, alias="LLM_DISABLED_PROVIDERS")
+    llm_disabled_models: dict[str, list[str]] = Field(default_factory=dict, alias="LLM_DISABLED_MODELS")
+    llm_provider_default_models: dict[str, dict[str, str]] = Field(default_factory=dict, alias="LLM_PROVIDER_DEFAULT_MODELS")
+    llm_disabled_operations: list[Literal["chat", "stream_chat", "embedding"]] = Field(default_factory=list, alias="LLM_DISABLED_OPERATIONS")
+
     llm_base_url: str = Field(
         default="https://dashscope.aliyuncs.com/compatible-mode/v1",
         alias="LLM_BASE_URL",
@@ -90,6 +101,8 @@ class Settings(BaseSettings):
     llm_api_key: str = Field(
         default="",
         alias="LLM_API_KEY",
+        repr=False,
+        exclude=True,
     )
     llm_timeout_seconds: float = Field(
         default=30.0,
@@ -148,6 +161,12 @@ class Settings(BaseSettings):
     minio_secure: bool = False
 
     ocr_provider: str = "mock"
+
+    @field_validator("llm_provider_default_models", mode="before")
+    @classmethod
+    def empty_provider_defaults(cls, value):
+        # Compose uses JSON null as its fallback to avoid braces in interpolation.
+        return {} if value is None else value
 
     @model_validator(mode="after")
     def validate_auth_security(self) -> "Settings":

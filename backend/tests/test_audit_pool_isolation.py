@@ -2,10 +2,11 @@
 import asyncio
 import math
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 from pydantic import ValidationError
+from sqlalchemy import create_engine, text
 from sqlalchemy.exc import TimeoutError as PoolTimeout
 from sqlalchemy.pool import QueuePool
 
@@ -18,6 +19,7 @@ from app.services.model_call_log_service import ModelCallLogService
 def test_factories_bind_distinct_pools():
     assert session.engine is not session.audit_engine
     assert session.engine.sync_engine.pool is not session.audit_engine.sync_engine.pool
+    assert session.engine.sync_engine.hide_parameters and session.audit_engine.sync_engine.hide_parameters
     assert session.AsyncSessionLocal.kw['bind'] is session.engine
     assert session.AuditSessionLocal.kw['bind'] is session.audit_engine
     assert AgentLogSessionFactory is session.AuditSessionLocal
@@ -37,6 +39,38 @@ def test_budget_rejects_invalid_or_excess_capacity(values):
         Settings(_env_file=None, JWT_SECRET_KEY='test-secret', **values)
 
 
+def test_sql_echo_hides_sensitive_parameters(monkeypatch, caplog, capsys):
+    engines = Mock()
+    monkeypatch.setattr(session, "create_async_engine", engines)
+    monkeypatch.setattr(session, "case_identity", None)
+    monkeypatch.setattr(session, "settings", Settings(_env_file=None, APP_DEBUG=True, DB_SQL_ECHO=False))
+    session._create_engine(pool_size=1, max_overflow=0, pool_timeout=1)
+    assert engines.call_args.kwargs["echo"] is False
+    monkeypatch.setattr(session, "settings", Settings(_env_file=None, APP_DEBUG=False, DB_SQL_ECHO=True))
+    session._create_engine(pool_size=1, max_overflow=0, pool_timeout=1)
+    options = engines.call_args.kwargs
+    assert options["echo"] is True and options["hide_parameters"] is True
+
+    # Exercise real SQLAlchemy statement logging with a fake DBAPI connection.
+    dbapi = Mock()
+    cursor = dbapi.cursor.return_value
+    cursor.fetchone.return_value = (0,)
+    cursor.description = None
+    engine = create_engine("sqlite://", creator=lambda: dbapi, echo=options["echo"],
+                           hide_parameters=options["hide_parameters"])
+    marker = "WS03_SECRET_INPUT_SENTINEL"
+    try:
+        with engine.connect() as connection:
+            connection.execute(text("SELECT :value"), {"value": marker})
+    finally:
+        engine.dispose()
+    cursor.execute.assert_any_call("SELECT ?", (marker,))
+    assert "SELECT ?" in caplog.text and "SQL parameters hidden" in caplog.text
+    assert marker not in caplog.text
+    output = capsys.readouterr()
+    assert marker not in output.out + output.err
+
+
 @pytest.mark.anyio
 async def test_case_creator_and_factories_share_verified_identity(monkeypatch):
     identity = object()
@@ -50,7 +84,7 @@ async def test_case_creator_and_factories_share_verified_identity(monkeypatch):
     session._create_engine(pool_size=2, max_overflow=0, pool_timeout=1)
     session._create_engine(pool_size=1, max_overflow=0, pool_timeout=1)
     assert all(url == 'postgresql+asyncpg://' and options['async_creator'] is session._case_connection
-               for url, options in captured)
+               and options['hide_parameters'] for url, options in captured)
 
 
 @pytest.fixture

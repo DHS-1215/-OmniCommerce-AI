@@ -10,14 +10,86 @@ IDE       :PyCharm
 """
 # 每次解决问题，我都在成长，不要着急，不要气馁！
 import uuid
+from datetime import datetime
 from decimal import Decimal
 
-from sqlalchemy import ForeignKey, Index, Integer, Numeric, String, Text
+from sqlalchemy import CheckConstraint, DateTime, ForeignKey, ForeignKeyConstraint, Index, Integer, JSON, Numeric, String, Text, UniqueConstraint, func
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base
-from app.models.mixins import BusinessBaseMixin, LogBaseMixin
+from app.models.mixins import BusinessBaseMixin, LogBaseMixin, TenantMixin, UUIDPrimaryKeyMixin
+
+EvaluationJSON = JSON().with_variant(JSONB(), "postgresql")
+
+
+class EvaluationDataset(LogBaseMixin, Base):
+    __tablename__ = "evaluation_dataset"
+    __table_args__ = (UniqueConstraint("tenant_id", "id", name="uq_eval_dataset_tenant_id"),)
+
+    name: Mapped[str] = mapped_column(String(255))
+    latest_version: Mapped[int] = mapped_column(Integer, default=0)
+
+
+class EvaluationDatasetVersion(LogBaseMixin, Base):
+    __tablename__ = "evaluation_dataset_version"
+    __table_args__ = (
+        ForeignKeyConstraint(["tenant_id", "dataset_id"], ["evaluation_dataset.tenant_id", "evaluation_dataset.id"], name="fk_eval_version_dataset"),
+        UniqueConstraint("tenant_id", "dataset_id", "number", name="uq_eval_dataset_version_number"),
+        UniqueConstraint("tenant_id", "dataset_id", "id", name="uq_eval_version_tenant_dataset_id"),
+    )
+
+    dataset_id: Mapped[uuid.UUID] = mapped_column()
+    number: Mapped[int] = mapped_column()
+    content_hash: Mapped[str] = mapped_column(String(64))
+    cases: Mapped[list[dict]] = mapped_column(EvaluationJSON)
+
+
+class EvaluationRun(LogBaseMixin, Base):
+    __tablename__ = "evaluation_run"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["tenant_id", "dataset_id", "dataset_version_id"],
+            ["evaluation_dataset_version.tenant_id", "evaluation_dataset_version.dataset_id", "evaluation_dataset_version.id"],
+            name="fk_eval_run_version",
+        ),
+        UniqueConstraint("tenant_id", "id", name="uq_eval_run_tenant_id"),
+        UniqueConstraint("tenant_id", "created_by", "idempotency_key", name="uq_eval_run_idempotency"),
+        CheckConstraint("status IN ('PENDING','RUNNING','COMPLETED','PARTIAL_FAILED','FAILED','UNKNOWN')", name="ck_eval_run_status"),
+    )
+
+    dataset_id: Mapped[uuid.UUID] = mapped_column()
+    dataset_version_id: Mapped[uuid.UUID] = mapped_column()
+    created_by: Mapped[uuid.UUID] = mapped_column()
+    idempotency_key: Mapped[str | None] = mapped_column(String(128))
+    run_no: Mapped[str] = mapped_column(String(128))
+    status: Mapped[str] = mapped_column(String(32))
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    total: Mapped[int] = mapped_column()
+    success_count: Mapped[int] = mapped_column(default=0)
+    failed_count: Mapped[int] = mapped_column(default=0)
+    unknown_count: Mapped[int] = mapped_column(default=0)
+    config: Mapped[dict] = mapped_column(EvaluationJSON)
+    metric_manifest: Mapped[list[dict]] = mapped_column(EvaluationJSON)
+    error_summary: Mapped[str | None] = mapped_column(String(128))
+
+
+class EvaluationCaseExecution(UUIDPrimaryKeyMixin, TenantMixin, Base):
+    __tablename__ = "evaluation_case_execution"
+    __table_args__ = (
+        ForeignKeyConstraint(["tenant_id", "run_id"], ["evaluation_run.tenant_id", "evaluation_run.id"], name="fk_eval_execution_run"),
+        UniqueConstraint("tenant_id", "id", name="uq_eval_execution_tenant_id"),
+        UniqueConstraint("tenant_id", "run_id", "snapshot_case_id", "id", name="uq_eval_execution_scope"),
+        CheckConstraint("status IN ('RUNNING','SUCCEEDED','FAILED','UNKNOWN')", name="ck_eval_execution_status"),
+    )
+
+    run_id: Mapped[uuid.UUID] = mapped_column()
+    snapshot_case_id: Mapped[uuid.UUID] = mapped_column()
+    status: Mapped[str] = mapped_column(String(16))
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
 class EvaluationCase(BusinessBaseMixin, Base):
@@ -121,6 +193,13 @@ class EvaluationResult(LogBaseMixin, Base):
     """
 
     __tablename__ = "evaluation_result"
+
+    run_id: Mapped[uuid.UUID | None] = mapped_column()
+    snapshot_case_id: Mapped[uuid.UUID | None] = mapped_column()
+    case_execution_id: Mapped[uuid.UUID | None] = mapped_column()
+    execution_status: Mapped[str | None] = mapped_column(String(16))
+    result_payload: Mapped[dict | None] = mapped_column(EvaluationJSON)
+    metric_results: Mapped[list[dict] | None] = mapped_column(EvaluationJSON)
 
     case_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
@@ -250,6 +329,21 @@ class EvaluationResult(LogBaseMixin, Base):
     )
 
     __table_args__ = (
+        ForeignKeyConstraint(["tenant_id", "run_id"], ["evaluation_run.tenant_id", "evaluation_run.id"], name="fk_eval_result_run"),
+        ForeignKeyConstraint(
+            ["tenant_id", "run_id", "snapshot_case_id", "case_execution_id"],
+            ["evaluation_case_execution.tenant_id", "evaluation_case_execution.run_id",
+             "evaluation_case_execution.snapshot_case_id", "evaluation_case_execution.id"],
+            name="fk_eval_result_execution",
+        ),
+        CheckConstraint("case_execution_id IS NULL OR (run_id IS NOT NULL AND snapshot_case_id IS NOT NULL)",
+                        name="ck_eval_result_execution_scope"),
+        UniqueConstraint("run_id", "snapshot_case_id", name="uq_eval_result_run_snapshot"),
+        CheckConstraint(
+            "(run_id IS NULL AND snapshot_case_id IS NULL) OR "
+            "(run_id IS NOT NULL AND snapshot_case_id IS NOT NULL AND snapshot_case_id = case_id)",
+            name="ck_eval_result_snapshot",
+        ),
         Index(
             "ix_evaluation_result_tenant_run",
             "tenant_id",
